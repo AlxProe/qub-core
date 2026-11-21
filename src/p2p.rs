@@ -18,17 +18,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PROTOCOL_VERSION: u32 = 2;
-const USER_AGENT: &str = "/QUB Core:1.8.7/"; // HF130 bounded recovery; unchanged wire protocol
+const USER_AGENT: &str = "/QUB Core:1.8.8/"; // HF130 bounded recovery; unchanged wire protocol
 const LAN_DISCOVERY_MAGIC: &str = "qub-lan-discovery-v1";
 const GLOBAL_PEER_LIVE_SECS: u64 = 900;
 const RELAY_REACHABILITY_CACHE_SECS: u64 = 300;
-const MINING_GUARD_SYNC_ROUNDS: usize = 20;
-const MINING_GUARD_SYNC_SLEEP_MS: u64 = 250;
-// HF53/v1.5.2: bounded background catch-up used by mining guard. This is
-// intentionally longer than GUI button sync, but it runs only in miner worker
-// threads so the UI never freezes.
-const MINING_GUARD_CATCHUP_ROUNDS: usize = 8;
-const MINING_GUARD_CATCHUP_SLEEP_MS: u64 = 220;
 // HF55/v1.5.2: adaptive fork-window sync. When a node is stuck on a local
 // branch, do not pull the whole chain from genesis first. Probe overlapping
 // windows backwards from the local tip: 2,4,8,16,... blocks. This finds a
@@ -53,8 +46,6 @@ const FRESH_TIP_TRUST_WINDOW_SECS: u64 = 45;
 // HF80/v1.6.1: keep mining guards fast and bounded. HF88/v1.6.2 keeps the
 // proven HF80/HF78 mining path and replaces the HF81 recursive self-heal with
 // a single-flight, strictly bounded catch-up ladder.
-const HF80_MINING_FAST_GATE_MS: u64 = 12_000;
-const HF80_MINING_PARENT_GATE_MS: u64 = 8_000;
 const HF80_PEER_STATUS_PROBE_MS: u64 = 260;
 const HF80_PEER_STATUS_FETCH_MS: u64 = 320;
 const HF82_AUTO_CATCHUP_MS: u64 = 8_000;
@@ -504,11 +495,143 @@ fn load_chain_for_hf90_catchup(settings: &Settings) -> Result<ChainState> {
     load_or_init_chain_for_ui_fast(settings)
 }
 
-// Snapshot append validation needs a consensus-validated UTXO baseline. A
-// structural UI snapshot alone is insufficient for the validated-candidate API.
+// Standalone mining has no registered live owner. Keep exactly one fully
+// validated disk snapshot, scoped to the entire config and exact FCE revision.
+// Never promote a structural/UI snapshot or disk metadata to validated state.
+struct Hf135ValidatedMiningSnapshot {
+    key: Hash256,
+    identity: FastStorageIdentity,
+    chain: ChainState,
+}
+
+fn hf135_validated_mining_cache() -> &'static Mutex<Option<Hf135ValidatedMiningSnapshot>> {
+    static CACHE: OnceLock<Mutex<Option<Hf135ValidatedMiningSnapshot>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn hf135_mining_replay_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn hf135_mining_cache_key(settings: &Settings) -> Result<Hash256> {
+    let mut config = serde_json::to_vec(settings)?;
+    let path = fs::canonicalize(&settings.node.data_dir)?;
+    config.extend_from_slice(path.to_string_lossy().as_bytes());
+    Ok(Hash256::double_sha256(&config))
+}
+
+fn hf135_forget_standalone_mining_snapshot() -> Result<()> {
+    let previous = hf135_validated_mining_cache().lock()
+        .map_err(|_| anyhow::anyhow!("validated mining cache mutex poisoned"))?.take();
+    // Potentially large snapshot destruction happens after the cache lock drops.
+    drop(previous);
+    Ok(())
+}
+
+fn hf135_cached_mining_snapshot(key: Hash256, identity: &FastStorageIdentity) -> Result<Option<ChainState>> {
+    let mut cache = hf135_validated_mining_cache().lock()
+        .map_err(|_| anyhow::anyhow!("validated mining cache mutex poisoned"))?;
+    if let Some(entry) = cache.as_ref() {
+        if entry.key == key && entry.identity == *identity {
+            return Ok(Some(entry.chain.clone()));
+        }
+    }
+    // Drop a superseded Arc immediately instead of retaining old UTXOs/history.
+    let previous = cache.take();
+    drop(cache);
+    drop(previous);
+    Ok(None)
+}
+
+/// Capture an already consensus-validated mining state, using the live owner
+/// when available or one exact-identity standalone snapshot. A busy owner or
+/// concurrent cold replay is retryable and never falls back to UI-only state.
+pub fn load_validated_mining_chain(settings: &Settings) -> Result<ChainState> {
+    if live_chain_arc(settings).is_some() {
+        hf135_forget_standalone_mining_snapshot()?;
+        return try_live_chain_snapshot(settings)?
+            .context("validated live owner changed; retry mining snapshot");
+    }
+    let identity = fast_storage_identity(settings)?;
+    if let Some(ref identity) = identity {
+        let key = hf135_mining_cache_key(settings)?;
+        if let Some(chain) = hf135_cached_mining_snapshot(key, identity)? { return Ok(chain); }
+    } else {
+        hf135_forget_standalone_mining_snapshot()?;
+    }
+    let _replay = hf135_mining_replay_lock().try_lock()
+        .map_err(|_| anyhow::anyhow!("validated mining replay is busy; retry after the active loader"))?;
+    // Another completed loader may have populated the cache just before this
+    // single-flight lease. Do not replay a mature chain twice in that race.
+    let identity = fast_storage_identity(settings)?;
+    if let Some(ref identity) = identity {
+        let key = hf135_mining_cache_key(settings)?;
+        if let Some(chain) = hf135_cached_mining_snapshot(key, identity)? { return Ok(chain); }
+    }
+    if identity.is_none() {
+        return load_or_init_chain(settings);
+    }
+    let (chain, captured) = load_committed_chain_with_identity(settings, true)?;
+    let captured = captured.context("validated mining commit disappeared; retry")?;
+    if fast_storage_identity(settings)? != identity {
+        bail!("validated mining commit changed during replay; retry");
+    }
+    if live_chain_arc(settings).is_some() {
+        hf135_forget_standalone_mining_snapshot()?;
+        return try_live_chain_snapshot(settings)?
+            .context("validated live owner changed; retry mining snapshot");
+    }
+    if identity != Some(captured.clone()) {
+        // The fully validating FCE loader can recover PREVIOUS when CURRENT's
+        // pointer parses but its referenced state is unusable. Return that
+        // validated recovery view, never cache it under the CURRENT identity.
+        eprintln!("validated mining snapshot recovered an older FCE commit at #{}; standalone snapshot caching deferred until storage is repaired", chain.height());
+        return Ok(chain);
+    }
+    let key = hf135_mining_cache_key(settings)?;
+    let previous = hf135_validated_mining_cache().lock()
+        .map_err(|_| anyhow::anyhow!("validated mining cache mutex poisoned"))?
+        .replace(Hf135ValidatedMiningSnapshot { key, identity: captured, chain: chain.clone() });
+    drop(previous);
+    Ok(chain)
+}
+
+/// Update the standalone cache only from an ALREADY consensus-validated caller
+/// immediately after successful save_chain/connect_block_persist_atomic. Never
+/// pass structural/UI/FCE-metadata-derived snapshots. Identity comparisons here
+/// establish freshness only; they are not proof that arbitrary UTXOs are valid.
+pub fn remember_validated_mining_snapshot(settings: &Settings, chain: &ChainState) -> Result<()> {
+    if live_chain_arc(settings).is_some() {
+        return hf135_forget_standalone_mining_snapshot();
+    }
+    let identity = fast_storage_identity(settings)?
+        .context("validated mining snapshot has no committed identity")?;
+    let mut ids = chain.mempool.iter().map(Transaction::txid).collect::<Vec<_>>();
+    ids.sort();
+    let mut raw = Vec::with_capacity(ids.len().saturating_mul(32));
+    for txid in ids { raw.extend_from_slice(txid.as_bytes()); }
+    if chain.network != settings.network.name || chain.blocks.first() != Some(&genesis_block(settings)?)
+        || identity.committed_height != chain.height() || identity.tip_hash != chain.tip_hash()
+        || identity.mempool_digest != Hash256::double_sha256(&raw)
+        || identity.total_work_hex != chain.total_work_hex()?
+    {
+        bail!("validated mining snapshot no longer matches committed state");
+    }
+    let key = hf135_mining_cache_key(settings)?;
+    if fast_storage_identity(settings)? != Some(identity.clone()) {
+        bail!("validated mining snapshot commit changed; retry");
+    }
+    let previous = hf135_validated_mining_cache().lock()
+        .map_err(|_| anyhow::anyhow!("validated mining cache mutex poisoned"))?
+        .replace(Hf135ValidatedMiningSnapshot { key, identity, chain: chain.clone() });
+    drop(previous);
+    Ok(())
+}
+
+// Snapshot append validation needs a consensus-validated UTXO baseline.
 fn load_chain_for_hf132_validated_catchup(settings: &Settings) -> Result<ChainState> {
-    if let Some(local) = try_live_chain_snapshot(settings)? { return Ok(local); }
-    load_or_init_chain(settings)
+    load_validated_mining_chain(settings)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -996,6 +1119,15 @@ struct Hf127OutboundDialEntry {
     next_attempt: Instant,
 }
 
+// Retain backoff only for current discovery candidates and live workers.
+// A rotating peer registry must not leave one allocation per historical peer.
+fn hf135_prune_outbound_dial_state(
+    state: &mut HashMap<String, Hf127OutboundDialEntry>, known: &[String],
+) {
+    let known = known.iter().map(String::as_str).collect::<HashSet<_>>();
+    state.retain(|addr, entry| entry.in_flight || known.contains(addr.as_str()));
+}
+
 fn hf127_outbound_backoff(failures: u32) -> Duration {
     let exponent = failures.min(5);
     Duration::from_secs(2u64.saturating_pow(exponent).min(60))
@@ -1330,6 +1462,9 @@ pub fn run_node(settings: Settings) -> Result<()> {
                     .map(|p| p.iter().cloned().collect::<Vec<_>>())
                     .unwrap_or_default()
             });
+            if let Ok(mut state) = dial_state.lock() {
+                hf135_prune_outbound_dial_state(&mut state, &known_peer_cache);
+            }
         }
         let known = known_peer_cache.clone();
         // Inbound sessions must not consume the outbound budget. A busy seed
@@ -1458,24 +1593,24 @@ pub fn run_node(settings: Settings) -> Result<()> {
 
         let mut relay_after_merge = Vec::<Transaction>::new();
         if committed_changed {
-            match load_committed_chain_with_identity(&settings, false) {
-                Ok((disk_chain, captured_identity)) => {
-                    let disk_mempool_txids = disk_chain.mempool_txids();
+            match hf135_load_committed_reconcile(
+                &settings, committed_identity.as_ref(), memory_identity.as_ref(),
+            ) {
+                Ok(capture) => {
                     let mut local = chain.lock().expect("chain mutex poisoned");
-                    // The generation may have changed while waiting for the
-                    // live owner. Never publish a stale captured disk view.
+                    // The generation and live tip may have changed while the
+                    // immutable state file was read or this mutex was awaited.
                     let current_identity = fast_storage_identity(&settings).ok().flatten();
-                    if hf132_committed_capture_is_current(captured_identity.as_ref(), current_identity.as_ref()) {
-                        match hf132_reconcile_committed_view(&mut local, disk_chain, &settings) {
-                            Ok(relayed) => {
-                                relay_after_merge.extend(relayed);
-                                // Retain the union of concurrent mempool updates.
-                                if local.mempool_txids() != disk_mempool_txids {
-                                    mempool_dirty.store(true, Ordering::Release);
-                                }
-                            }
-                            Err(err) => eprintln!("HF132 committed-state reconcile skipped: {err:#}"),
+                    match hf135_reconcile_committed_capture(
+                        &mut local, capture, current_identity.as_ref(), &settings,
+                    ) {
+                        Ok(Some((relayed, dirty))) => {
+                            relay_after_merge.extend(relayed);
+                            // Retain the union of concurrent mempool updates.
+                            if dirty { mempool_dirty.store(true, Ordering::Release); }
                         }
+                        Ok(None) => {} // Retry a raced capture on the next tick.
+                        Err(err) => eprintln!("HF135 committed-state reconcile skipped: {err:#}"),
                     }
                 }
                 Err(err) => {
@@ -1633,6 +1768,79 @@ fn hf132_committed_capture_is_current(
     captured: Option<&FastStorageIdentity>, current: Option<&FastStorageIdentity>,
 ) -> bool {
     matches!((captured, current), (Some(a), Some(b)) if a == b)
+}
+
+// A same-tip mempool revision does not require decoding the block journal or
+// retaining another UTXO map. The initial identity comparison only chooses the
+// read path; publication separately checks the exact captured CURRENT revision
+// and the live tip again under its mutex.
+enum Hf135CommittedCapture {
+    Mempool(Vec<Transaction>, FastStorageIdentity),
+    Chain(ChainState, Option<FastStorageIdentity>),
+}
+
+fn hf135_same_committed_tip(
+    disk: Option<&FastStorageIdentity>, live: Option<&FastStorageIdentity>,
+) -> bool {
+    matches!((disk, live), (Some(disk), Some(live)) if
+        disk.schema_version == live.schema_version
+        && disk.magic == live.magic
+        && disk.network == live.network
+        && disk.committed_height == live.committed_height
+        && disk.tip_hash == live.tip_hash
+        && disk.tip_block_version == live.tip_block_version
+        && disk.total_work_hex == live.total_work_hex)
+}
+
+fn hf135_load_committed_reconcile(
+    settings: &Settings,
+    observed: Option<&FastStorageIdentity>,
+    live: Option<&FastStorageIdentity>,
+) -> Result<Hf135CommittedCapture> {
+    if hf135_same_committed_tip(observed, live) {
+        let (mempool, identity) = load_committed_mempool_with_identity(settings)?;
+        let identity = identity.context("committed mempool has no captured FCE identity")?;
+        Ok(Hf135CommittedCapture::Mempool(mempool, identity))
+    } else {
+        let (chain, identity) = load_committed_chain_with_identity(settings, false)?;
+        Ok(Hf135CommittedCapture::Chain(chain, identity))
+    }
+}
+
+fn hf135_reconcile_committed_capture(
+    local: &mut ChainState,
+    capture: Hf135CommittedCapture,
+    current: Option<&FastStorageIdentity>,
+    settings: &Settings,
+) -> Result<Option<(Vec<Transaction>, bool)>> {
+    let (relayed, disk_txids) = match capture {
+        Hf135CommittedCapture::Mempool(mempool, captured) => {
+            if !hf132_committed_capture_is_current(Some(&captured), current)
+                || captured.network != local.network
+                || captured.committed_height != local.height()
+                || captured.tip_hash != local.tip_hash()
+                || local.blocks.last().map(|block| block.header.version)
+                    != Some(captured.tip_block_version)
+                || captured.total_work_hex != local.total_work_hex()? {
+                return Ok(None);
+            }
+            let disk_txids = mempool.iter().map(Transaction::txid).collect::<HashSet<_>>();
+            // Admission against the actual canonical UTXOs and confirmed
+            // feature state is unchanged. Stored transactions are not trusted.
+            let relayed = merge_mempool_transactions(local, &mempool, settings);
+            (relayed, disk_txids)
+        }
+        Hf135CommittedCapture::Chain(disk, captured) => {
+            if !hf132_committed_capture_is_current(captured.as_ref(), current) {
+                return Ok(None);
+            }
+            let disk_txids = disk.mempool_txids();
+            let relayed = hf132_reconcile_committed_view(local, disk, settings)?;
+            (relayed, disk_txids)
+        }
+    };
+    let dirty = local.mempool_txids() != disk_txids;
+    Ok(Some((relayed, dirty)))
 }
 
 fn hf132_reconcile_committed_view(
@@ -2752,50 +2960,19 @@ fn hf115_direct_parent_ack_quorum(
     view.exact >= 2 && view.ahead_height == 0 && view.conflicts.is_empty()
 }
 
-/// HF113/v1.7.1: lightweight active-mining pause probe. This is intentionally
-/// fast and non-repairing: it can stop workers within a few seconds when the
-/// official/direct chain or a peer quorum has moved, without making the miner
-/// continue hashing while a heavy catch-up function is blocked.
+/// HF135: an active mining round stops only when its fully validated local
+/// parent changes or local validation is unavailable. Remote height claims,
+/// official HTTP/TCP availability and delivery ACKs are not mining permission.
+/// The historical function name is retained for existing callers.
 pub fn hf113_live_tip_pause_reason(
     settings: &Settings,
     parent_height: u32,
     parent_hash: Hash256,
-    timeout_ms: u64,
+    _timeout_ms: u64,
 ) -> Option<String> {
-    let _scope = Hf130IoScope::deadline(Instant::now() + Duration::from_millis(timeout_ms));
-    if !settings.p2p.enabled || matches!(settings.network.name.as_str(), "regtest" | "regtest-lan") {
-        return None;
-    }
-    let parent_hash_s = parent_hash.to_string();
-    let (official, http, direct) = hf131_observe_parent(settings, parent_height, &parent_hash_s, 12, timeout_ms);
-    let official_height = official.as_ref().filter(|(count, _, _)| *count > 0)
-        .map(|(_, height, _)| *height).unwrap_or(0);
-    let http_height = http.as_ref().map(|(height, _)| *height).unwrap_or(0);
-    if hf131_parent_is_behind(parent_height, official_height.max(http_height), direct.ahead_height) {
-        return Some(format!("live network view advanced to #{} while candidate parent is #{}",
-            official_height.max(http_height).max(direct.ahead_height), parent_height));
-    }
-    if settings.network.name != "mainnet" && !direct.conflicts.is_empty() {
-        return Some(format!("direct peer quorum disagrees at candidate parent #{}", parent_height));
-    }
-    if let Some((count, height, tip)) = official {
-        if count > 0 && settings.network.name == "mainnet" && (height < parent_height || tip.trim().is_empty()) {
-            let http_exact = http.as_ref().map_or(false, |(h, hash)| *h == parent_height && hash == &parent_hash_s);
-            if (http_exact || direct.exact >= 2) && direct.conflicts.is_empty() { return None; }
-            // An older seed is not authority to stop an already acknowledged
-            // local suffix. Verify ancestry against the exact active parent.
-            if let Ok(local) = load_chain_for_hf90_catchup(settings) {
-                if local.height() == parent_height && local.tip_hash() == parent_hash
-                    && local_chain_contains_tip(&local, height, &tip)
-                    && !pending_block_relay_waiting(settings, &local) { return None; }
-            }
-            return Some(format!("candidate parent #{} awaits live acknowledgement; sampled seed is #{}", parent_height, height));
-        }
-    }
-    // Absence of observations does not invalidate an already running parent.
-    // The next candidate still passes the strict canonical/relay gates. Normal
-    // same-height PoW competition retains HF126's mining permission.
-    None
+    mining_parent_submit_guard(settings, parent_height, parent_hash)
+        .err()
+        .map(|error| format!("local mining parent unavailable: {error:#}"))
 }
 
 fn best_known_live_tip(
@@ -5368,7 +5545,7 @@ fn sync_official_http_tail_reanchor_hf114(
         return finish_report(settings, report);
     }
 
-    let local_before = load_chain_for_hf90_catchup(settings)?;
+    let local_before = load_chain_for_hf132_validated_catchup(settings)?;
     let local_height_before = local_before.height();
     let local_tip_before = local_before.tip_hash().to_string();
 
@@ -5439,16 +5616,11 @@ fn sync_official_http_tail_reanchor_hf114(
         {
             let candidate_work = chain_work_for_blocks(&candidate.blocks)?;
             let local_work = chain_work_for_blocks(&local_before.blocks)?;
-            if candidate_work < local_work {
-                report.peer_errors = report.peer_errors.saturating_add(1);
+            if !hf135_strictly_better_work(&candidate_work, &local_work) {
                 continue;
             }
-            if candidate_work == local_work {
-                hf134_save_validated_equal_work_reanchor(settings, &candidate)?;
-            } else {
-                save_chain(settings, &candidate)?;
-            }
-            clear_pending_block_relay(settings);
+            save_chain(settings, &candidate)?;
+            let _ = clear_pending_block_relay_if_hash(settings, &local_tip_before);
             mark_fresh_tip_trusted(settings, &candidate);
             report.chains_adopted = report.chains_adopted.saturating_add(1);
             report.blocks_connected = report.blocks_connected.saturating_add(replaced_hint);
@@ -5548,24 +5720,13 @@ fn sync_official_http_snapshot_reanchor_hf114(
         {
             let keep_mempool = local_before.reorg_mempool_candidates_for(&candidate);
             candidate.rebuild_mempool_from(keep_mempool, settings);
-            if candidate.height() == local_height_before
-                && candidate.tip_hash().to_string() != local_tip_before
-            {
-                let candidate_work = chain_work_for_blocks(&candidate.blocks)?;
-                let local_work = chain_work_for_blocks(&local_before.blocks)?;
-                if candidate_work < local_work {
-                    report.peer_errors = report.peer_errors.saturating_add(1);
-                    continue;
-                }
-                if candidate_work == local_work {
-                    hf134_save_validated_equal_work_reanchor(settings, &candidate)?;
-                } else {
-                    save_chain(settings, &candidate)?;
-                }
-                clear_pending_block_relay(settings);
-            } else {
-                save_chain(settings, &candidate)?;
+            let candidate_work = chain_work_for_blocks(&candidate.blocks)?;
+            let local_work = chain_work_for_blocks(&local_before.blocks)?;
+            if !hf135_strictly_better_work(&candidate_work, &local_work) {
+                continue;
             }
+            save_chain(settings, &candidate)?;
+            let _ = clear_pending_block_relay_if_hash(settings, &local_tip_before);
             mark_fresh_tip_trusted(settings, &candidate);
             let height_delta = if candidate.height() >= local_height_before {
                 candidate.height().saturating_sub(local_height_before) as usize
@@ -7333,483 +7494,98 @@ pub fn hf127_transaction_parent_guard(
     )
 }
 
-/// HF54/v1.5.2 hard mining template gate. It runs immediately before
-/// building a candidate and again before submitting a found block. It fails
-/// closed on a genuinely higher validated tip, while HF126 keeps ordinary
-/// equal-height PoW sibling ties mineable. Registry-only telemetry is not used
-/// as a fork-choice input.
+/// Validate a mining parent from a consensus-validated live/disk owner.
+/// Callers must not pass structural UI snapshots. Fork choice happens when
+/// validated peer blocks are adopted by cumulative work, never from peer claims.
+pub(crate) fn hf135_validate_mining_parent(
+    settings: &Settings,
+    local: &ChainState,
+    parent_height: u32,
+    parent_hash: Hash256,
+) -> Result<()> {
+    if local.network != settings.network.name
+        || local.blocks.first() != Some(&genesis_block(settings)?)
+    {
+        bail!("mining parent network/genesis mismatch");
+    }
+    // consensus_checkpoint_hash currently defines exactly this one mainnet
+    // checkpoint. Extend this direct check if a future release adds checkpoints;
+    // the validated loader/normal block connection still enforce the full set.
+    if let Some(checkpoint) = local.blocks.get(MAINNET_FORK_SAFETY_CHECKPOINT_HEIGHT as usize) {
+        validate_consensus_checkpoint(settings, MAINNET_FORK_SAFETY_CHECKPOINT_HEIGHT, checkpoint.block_hash())?;
+    }
+    // Preserve the existing local initial-sync protection. This is a compiled
+    // consensus checkpoint, not a seed height, online vote or remote permission.
+    hf135_check_mining_identity(
+        settings.network.name == "mainnet",
+        local.height(),
+        local.tip_hash(),
+        parent_height,
+        parent_hash,
+    )
+}
+
+fn hf135_check_mining_identity(
+    mainnet: bool,
+    local_height: u32,
+    local_hash: Hash256,
+    parent_height: u32,
+    parent_hash: Hash256,
+) -> Result<()> {
+    if mainnet && local_height < MAINNET_FORK_SAFETY_CHECKPOINT_HEIGHT {
+        bail!(
+            "initial mainnet sync required: locally validated height #{} is below built-in checkpoint #{}; synchronization can use any valid peer",
+            local_height,
+            MAINNET_FORK_SAFETY_CHECKPOINT_HEIGHT,
+        );
+    }
+    if local_height != parent_height || local_hash != parent_hash {
+        bail!(
+            "mining parent stale: active validated tip is #{} {}, candidate parent is #{} {}",
+            local_height, local_hash, parent_height, parent_hash,
+        );
+    }
+    Ok(())
+}
+
+fn hf135_local_mining_report(local: &ChainState) -> P2PSyncReport {
+    P2PSyncReport {
+        height: local.height(),
+        tip_hash: local.tip_hash().to_string(),
+        terminal: "local-validated".to_string(),
+        sync_reason: "Mining uses the active locally validated chain; network delivery and catch-up run independently".to_string(),
+        // Do not fabricate peer freshness or a canonical network proof.
+        ..P2PSyncReport::default()
+    }
+}
+
+/// HF135: template eligibility is local and consensus-validated. This guard
+/// performs no network discovery, HTTP fetch, ACK wait or repair workflow.
 pub fn mining_parent_guard(
     settings: &Settings,
     parent_height: u32,
     expected_parent_hash: Hash256,
 ) -> Result<P2PSyncReport> {
-    let _hf130_guard_scope = Hf130IoScope::deadline(Instant::now() + Duration::from_secs(30));
-    let expected_parent_hash_s = expected_parent_hash.to_string();
-
-    // HF71/v1.5.8: if this exact local tip was just validated/repaired from
-    // official seeds, skip the expensive guard cascade for a short window.
-    if settings.p2p.enabled && matches!(settings.network.name.as_str(), "mainnet" | "testnet") {
-        if let Ok(local) = load_chain_for_hf90_catchup(settings) {
-            if local.height() == parent_height && local.tip_hash() == expected_parent_hash {
-                let mut report = P2PSyncReport::default();
-                if hf104_canonical_greenlight(
-                    settings,
-                    &mut report,
-                    &local,
-                    HF82_LIGHT_TIP_PROBE_MS,
-                ) {
-                    report.peers_contacted = report.peers_contacted.max(1);
-                    report.height = local.height();
-                    report.tip_hash = local.tip_hash().to_string();
-                    hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-                    return finish_report(settings, report);
-                }
-            }
-        }
-    }
-
-    if !settings.p2p.enabled || matches!(settings.network.name.as_str(), "regtest" | "regtest-lan")
-    {
-        let local = load_chain_for_hf90_catchup(settings)?;
-        if local.height() != parent_height || local.tip_hash() != expected_parent_hash {
-            bail!(
-                "mining candidate stale before submit: local tip is #{} {}, candidate parent is #{} {}",
-                local.height(),
-                local.tip_hash(),
-                parent_height,
-                expected_parent_hash_s
-            );
-        }
-        hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-        return finish_report(settings, P2PSyncReport::default());
-    }
-
-    let mut workflow_report = P2PSyncReport::default();
-    let _workflow_guard = match hf129_acquire_sync_step(
-        settings,
-        &mut workflow_report,
-        30_000,
-        true,
-        "mining-parent-workflow",
-    )? {
-        Some(guard) => guard,
-        None => bail!("mining candidate paused: canonical sync writer is busy"),
-    };
-
-    let mut report = hf90_mining_catchup(settings, 90_000).unwrap_or(workflow_report);
-    let mut local = load_chain_for_hf90_catchup(settings)?;
-    validate_chain_consensus_checkpoints(settings, &local.blocks)?;
-    if (hf104_canonical_greenlight(settings, &mut report, &local, HF82_LIGHT_TIP_PROBE_MS))
-        && local.height() == parent_height
-        && local.tip_hash() == expected_parent_hash
-    {
-        hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-        return finish_report(settings, report);
-    }
-    let quick = sync_quick(
-        settings,
-        settings.p2p.max_outbound_peers.max(6).min(12),
-        3_500,
-    )?;
-    merge_sync_reports(&mut report, quick);
-    local = load_chain_for_hf90_catchup(settings)?;
-    validate_chain_consensus_checkpoints(settings, &local.blocks)?;
-    let equal_height_tie = force_official_tip_if_ahead(
-        settings,
-        &mut report,
-        &mut local,
-        HF80_MINING_PARENT_GATE_MS,
-    )?;
-    if settings.network.name == "mainnet"
-        && !equal_height_tie
-        && !hf104_canonical_greenlight(
-            settings,
-            &mut report,
-            &local,
-            HF82_LIGHT_TIP_PROBE_MS.max(700),
-        )
-    {
-        bail!("mining candidate paused by HF116: local parent #{} is not acknowledged by official/direct canonical view or exact peer quorum.", local.height());
-    }
-
-    if local.height() != parent_height || local.tip_hash() != expected_parent_hash {
-        bail!(
-            "mining candidate stale after sync: local tip is #{} {}, candidate parent is #{} {}. Rebuilding from fresh tip.",
-            local.height(),
-            local.tip_hash(),
-            parent_height,
-            expected_parent_hash_s
-        );
-    }
-
-    if report.peers_contacted == 0
-        && !hf104_canonical_greenlight(settings, &mut report, &local, HF82_LIGHT_TIP_PROBE_MS)
-    {
-        bail!("mining paused: no official/direct TCP seed reachable during candidate guard. Keep QUB Core open; it will keep discovering seeds and retrying.");
-    }
-
-    hf97_suppress_quarantined_best_height(settings, &mut report, &local);
-    if report.best_peer_height > parent_height {
-        let retry = catch_up_to_direct_height(
-            settings,
-            report.best_peer_height.max(parent_height.saturating_add(1)),
-            MINING_GUARD_CATCHUP_ROUNDS.saturating_add(2),
-            MINING_GUARD_CATCHUP_SLEEP_MS,
-        )?;
-        merge_sync_reports(&mut report, retry);
-        local = load_chain_for_hf90_catchup(settings)?;
-        validate_chain_consensus_checkpoints(settings, &local.blocks)?;
-        if local.height() != parent_height || local.tip_hash() != expected_parent_hash {
-            bail!(
-                "network advanced to #{} {}; candidate parent #{} {} was discarded before submit.",
-                local.height(),
-                local.tip_hash(),
-                parent_height,
-                expected_parent_hash_s
-            );
-        }
-        if report.best_peer_height > parent_height {
-            if hf97_uncatchable_tip_quarantined(settings, &local, report.best_peer_height) {
-                report.best_peer_height = parent_height;
-                report.best_peer_tip_hash.clear();
-            } else {
-                bail!(
-                    "mining paused: direct peer height {} is ahead of candidate parent #{}. Waiting for local chain catch-up before building/submitting blocks.",
-                    report.best_peer_height,
-                    parent_height
-                );
-            }
-        }
-    }
-
-    let (direct_contacted, best_direct_height, conflicts) = direct_parent_view(
-        settings,
-        parent_height,
-        &expected_parent_hash_s,
-        settings.p2p.max_outbound_peers.max(8).min(16),
-        450,
-    )?;
-    report.peers_contacted = report.peers_contacted.max(direct_contacted);
-    hf129_observe_tip(&mut report, best_direct_height, "");
-
-    if best_direct_height > parent_height
-        && !hf97_uncatchable_tip_quarantined(settings, &local, best_direct_height)
-    {
-        let retry = catch_up_to_direct_height(
-            settings,
-            best_direct_height.max(parent_height.saturating_add(1)),
-            MINING_GUARD_CATCHUP_ROUNDS.saturating_add(6),
-            MINING_GUARD_CATCHUP_SLEEP_MS,
-        )?;
-        merge_sync_reports(&mut report, retry);
-        local = load_chain_for_hf90_catchup(settings)?;
-        validate_chain_consensus_checkpoints(settings, &local.blocks)?;
-        if local.height() != parent_height || local.tip_hash() != expected_parent_hash {
-            bail!(
-                "network advanced to #{} {}; candidate parent #{} {} was discarded. Rebuilding from synced canonical tip.",
-                local.height(),
-                local.tip_hash(),
-                parent_height,
-                expected_parent_hash_s
-            );
-        }
-        let (retry_contacted, retry_best_height, retry_conflicts) = direct_parent_view(
-            settings,
-            parent_height,
-            &expected_parent_hash_s,
-            settings.p2p.max_outbound_peers.max(8).min(16),
-            650,
-        )?;
-        report.peers_contacted = report.peers_contacted.max(retry_contacted);
-        hf129_observe_tip(&mut report, retry_best_height, "");
-        if retry_best_height > parent_height {
-            if hf97_uncatchable_tip_quarantined(settings, &local, retry_best_height) {
-                report.best_peer_height = parent_height;
-                report.best_peer_tip_hash.clear();
-            } else {
-                bail!(
-                    "mining paused: direct peer height {} is ahead of candidate parent #{}. Adaptive sync is still catching up; candidate will be rebuilt automatically.",
-                    retry_best_height,
-                    parent_height
-                );
-            }
-        }
-        if !retry_conflicts.is_empty() && settings.network.name != "mainnet" {
-            bail!(
-                "mining paused: direct peer(s) disagree at candidate parent #{}: {}. Candidate discarded; sync/repair first.",
-                parent_height,
-                retry_conflicts.join(", ")
-            );
-        }
-    }
-
-    if !conflicts.is_empty() && settings.network.name != "mainnet" {
-        bail!(
-            "mining paused: direct peer(s) disagree at candidate parent #{}: {}. Candidate discarded; sync/repair first.",
-            parent_height,
-            conflicts.join(", ")
-        );
-    }
-
-    if let Ok(local) = load_chain_for_hf90_catchup(settings) {
-        if local.height() == parent_height && local.tip_hash() == expected_parent_hash {
-            mark_fresh_tip_trusted(settings, &local);
-        }
-    }
-    hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-    finish_report(settings, report)
+    let local = load_chain_for_hf132_validated_catchup(settings)?;
+    hf135_validate_mining_parent(settings, &local, parent_height, expected_parent_hash)?;
+    Ok(hf135_local_mining_report(&local))
 }
 
-/// HF113/v1.7.1: fast submit guard used after a nonce was found. Do not run a
-/// heavy repair here; every second spent verifying before relay increases stale
-/// risk, especially for pool blocks with multiple transactions. The outer miner
-/// loop will perform deep repair/rebuild after this rejects a stale candidate.
+/// Exact local-parent recheck before the unchanged consensus/atomic commit.
 pub fn mining_parent_submit_guard(
     settings: &Settings,
     parent_height: u32,
     expected_parent_hash: Hash256,
 ) -> Result<P2PSyncReport> {
-    let _hf130_guard_scope = Hf130IoScope::deadline(Instant::now() + Duration::from_secs(15));
-    let mut report = P2PSyncReport::default();
-    if !settings.p2p.enabled || matches!(settings.network.name.as_str(), "regtest" | "regtest-lan")
-    {
-        hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-        return finish_report(settings, report);
-    }
-    let local = load_chain_for_hf90_catchup(settings)?;
-    validate_chain_consensus_checkpoints(settings, &local.blocks)?;
-    if local.height() != parent_height || local.tip_hash() != expected_parent_hash {
-        bail!(
-            "mining submit stale: local tip is #{} {}, candidate parent is #{} {}",
-            local.height(),
-            local.tip_hash(),
-            parent_height,
-            expected_parent_hash
-        );
-    }
-    if let Some(reason) =
-        hf113_live_tip_pause_reason(settings, parent_height, expected_parent_hash, 520)
-    {
-        bail!("mining submit paused by fast canonical guard: {reason}");
-    }
-    let (direct_contacted, best_direct_height, conflicts) = direct_parent_view(
-        settings,
-        parent_height,
-        &expected_parent_hash.to_string(),
-        settings.p2p.max_outbound_peers.max(6).min(10),
-        360,
-    )?;
-    report.peers_contacted = report.peers_contacted.max(direct_contacted);
-    hf129_observe_tip(&mut report, best_direct_height, "");
-    if !conflicts.is_empty() && settings.network.name != "mainnet" {
-        bail!(
-            "mining submit paused: direct peer(s) disagree at candidate parent #{}: {}",
-            parent_height,
-            conflicts.join(", ")
-        );
-    }
-    if best_direct_height > parent_height {
-        bail!(
-            "mining submit paused: direct peer height {} is ahead of candidate parent #{}",
-            best_direct_height,
-            parent_height
-        );
-    }
-    mark_fresh_tip_trusted(settings, &local);
-    hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-    finish_report(settings, report)
+    mining_parent_guard(settings, parent_height, expected_parent_hash)
 }
 
-/// HF49 fork-safety guard used by CLI/GUI mining entrypoints. It deliberately
-/// trusts only locally validated chain data and direct TCP peers. Unreachable
-/// registry-only high-tip reports are useful telemetry, but they are not enough
-/// to make a node mine on a different branch.
+/// HF135: local validation and the built-in initial-sync checkpoint are the
+/// only startup gates. An unreachable or dishonest seed cannot stop hashing.
 pub fn mining_safety_check(settings: &Settings) -> Result<P2PSyncReport> {
-    let _hf130_guard_scope = Hf130IoScope::deadline(Instant::now() + Duration::from_secs(60));
-    if !settings.p2p.enabled || matches!(settings.network.name.as_str(), "regtest" | "regtest-lan")
-    {
-        hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-        return finish_report(settings, P2PSyncReport::default());
-    }
-
-    // HF71/v1.5.8: when the chain was just repaired/validated from official
-    // seeds, do not immediately redo the expensive mining guard. This is the
-    // main source of the Ready->Syncing->Ready oscillation users saw before
-    // actual hashing started.
-    if let Ok(local) = load_chain_for_hf90_catchup(settings) {
-        let mut report = P2PSyncReport::default();
-        if hf104_canonical_greenlight(settings, &mut report, &local, HF82_LIGHT_TIP_PROBE_MS) {
-            report.peers_contacted = report.peers_contacted.max(1);
-            report.height = local.height();
-            report.tip_hash = local.tip_hash().to_string();
-            hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-            return finish_report(settings, report);
-        }
-    }
-
-    let mut workflow_report = P2PSyncReport::default();
-    let _workflow_guard = match hf129_acquire_sync_step(
-        settings,
-        &mut workflow_report,
-        30_000,
-        true,
-        "mining-safety-workflow",
-    )? {
-        Some(guard) => guard,
-        None => bail!("mining paused: canonical sync writer is busy"),
-    };
-
-    let mut report = hf90_mining_catchup(settings, 120_000).unwrap_or(workflow_report);
-    let mut local = load_chain_for_hf90_catchup(settings)?;
-    validate_chain_consensus_checkpoints(settings, &local.blocks)?;
-    if hf104_canonical_greenlight(settings, &mut report, &local, HF82_LIGHT_TIP_PROBE_MS) {
-        hf130_io_remaining(Instant::now() + Duration::from_secs(1))?;
-        return finish_report(settings, report);
-    }
-    let quick = sync_quick(
-        settings,
-        settings.p2p.max_outbound_peers.max(8).min(16),
-        4_500,
-    )?;
-    merge_sync_reports(&mut report, quick);
-    local = load_chain_for_hf90_catchup(settings)?;
-
-    // HF53: if a fresh install or lagging miner is still behind the checkpoint,
-    // do a longer worker-thread catch-up before pausing. This avoids asking users
-    // to reinstall just to obtain the already-known canonical chain suffix.
-    if settings.network.name == "mainnet" && local.height() < MAINNET_FORK_SAFETY_CHECKPOINT_HEIGHT
-    {
-        let catchup = catch_up_to_direct_height(
-            settings,
-            MAINNET_FORK_SAFETY_CHECKPOINT_HEIGHT,
-            MINING_GUARD_CATCHUP_ROUNDS,
-            MINING_GUARD_CATCHUP_SLEEP_MS,
-        )?;
-        report.peers_contacted = report
-            .peers_contacted
-            .saturating_add(catchup.peers_contacted);
-        report.peer_errors = report.peer_errors.saturating_add(catchup.peer_errors);
-        hf129_observe_tip(&mut report, catchup.best_peer_height, &catchup.best_peer_tip_hash);
-        report.chains_adopted = report.chains_adopted.saturating_add(catchup.chains_adopted);
-        report.blocks_connected = report
-            .blocks_connected
-            .saturating_add(catchup.blocks_connected);
-        report.txs_accepted = report.txs_accepted.saturating_add(catchup.txs_accepted);
-        report.height = catchup.height;
-        report.tip_hash = catchup.tip_hash;
-        local = load_chain_for_hf90_catchup(settings)?;
-    }
-
-    validate_chain_consensus_checkpoints(settings, &local.blocks)?;
-    let equal_height_tie =
-        force_official_tip_if_ahead(settings, &mut report, &mut local, HF80_MINING_FAST_GATE_MS)?;
-    if settings.network.name == "mainnet"
-        && !equal_height_tie
-        && !hf104_canonical_greenlight(
-            settings,
-            &mut report,
-            &local,
-            HF82_LIGHT_TIP_PROBE_MS.max(700),
-        )
-    {
-        bail!("mining paused by HF116: local tip #{} is not acknowledged by official/direct canonical view or exact peer quorum. This prevents all-self-mined local stale branches.", local.height());
-    }
-    if hf97_uncatchable_tip_quarantined(settings, &local, report.best_peer_height) {
-        report.best_peer_height = local.height();
-        report.best_peer_tip_hash.clear();
-    }
-    mark_fresh_tip_trusted(settings, &local);
-
-    if settings.network.name == "mainnet" && local.height() < MAINNET_FORK_SAFETY_CHECKPOINT_HEIGHT
-    {
-        bail!(
-            "mining paused: catching up to mainnet checkpoint #{} ({}). Current height #{}. QUB Core will keep syncing automatically; only use chain-only repair if this does not progress.",
-            MAINNET_FORK_SAFETY_CHECKPOINT_HEIGHT,
-            MAINNET_FORK_SAFETY_CHECKPOINT_HASH,
-            local.height()
-        );
-    }
-
-    if report.peers_contacted == 0
-        && !hf104_canonical_greenlight(settings, &mut report, &local, HF82_LIGHT_TIP_PROBE_MS)
-    {
-        bail!("mining paused: no official/direct TCP seed reachable. Keep QUB Core open; it will keep discovering seeds and retrying.");
-    }
-
-    let mut local_height = local.height();
-    let mut local_tip = local.tip_hash().to_string();
-    if report.best_peer_height > local_height
-        && !hf97_uncatchable_tip_quarantined(settings, &local, report.best_peer_height)
-    {
-        let retry = catch_up_to_direct_height(
-            settings,
-            report
-                .best_peer_height
-                .max(local.height().saturating_add(1)),
-            MINING_GUARD_CATCHUP_ROUNDS,
-            MINING_GUARD_CATCHUP_SLEEP_MS,
-        )?;
-        report.peers_contacted = report.peers_contacted.saturating_add(retry.peers_contacted);
-        report.peer_errors = report.peer_errors.saturating_add(retry.peer_errors);
-        hf129_observe_tip(&mut report, retry.best_peer_height, &retry.best_peer_tip_hash);
-        report.chains_adopted = report.chains_adopted.saturating_add(retry.chains_adopted);
-        report.blocks_connected = report
-            .blocks_connected
-            .saturating_add(retry.blocks_connected);
-        report.txs_accepted = report.txs_accepted.saturating_add(retry.txs_accepted);
-        report.height = retry.height;
-        report.tip_hash = retry.tip_hash;
-        let retry_local = load_chain_for_hf90_catchup(settings)?;
-        if retry.best_peer_height > retry_local.height() {
-            if hf97_uncatchable_tip_quarantined(settings, &retry_local, retry.best_peer_height) {
-                report.best_peer_height = retry_local.height();
-                report.best_peer_tip_hash.clear();
-            } else {
-                bail!(
-                    "mining paused: direct peer height {} is still ahead of local height {} after background catch-up. QUB Core will keep retrying automatically; keep it open unless this stays unchanged for a long time.",
-                    retry.best_peer_height,
-                    retry_local.height()
-                );
-            }
-        }
-        local_height = retry_local.height();
-        local_tip = retry_local.tip_hash().to_string();
-    }
-
-    // HF88: never call the full peer_status() GUI probe inside the mining gate;
-    // it can block green-light startup on NAT-heavy networks. A bounded direct
-    // parent check is enough to reject same-height conflicts while allowing
-    // official-HTTP-greenlit miners to hash.
-    let (direct_contacted, best_direct_height, conflicting_direct) = direct_parent_view(
-        settings,
-        local_height,
-        &local_tip,
-        settings.p2p.max_outbound_peers.max(4).min(8),
-        350,
-    )?;
-    report.peers_contacted = report.peers_contacted.max(direct_contacted);
-    hf129_observe_tip(&mut report, best_direct_height, "");
-    if !conflicting_direct.is_empty() && settings.network.name != "mainnet" {
-        bail!(
-            "mining paused: direct peer(s) report a different hash at local height #{}: {}. Do not mine until branches converge.",
-            local_height,
-            conflicting_direct.join(", ")
-        );
-    }
-    if best_direct_height > local_height {
-        if hf97_uncatchable_tip_quarantined(settings, &local, best_direct_height) {
-            report.best_peer_height = report.best_peer_height.min(local_height);
-            report.best_peer_tip_hash.clear();
-        } else {
-            bail!(
-                "mining paused: direct peer height {} is ahead of local height {}. HF98 catch-up will refresh before hashing.",
-                best_direct_height,
-                local_height
-            );
-        }
-    }
-
-    Ok(report)
+    let local = load_chain_for_hf132_validated_catchup(settings)?;
+    hf135_validate_mining_parent(settings, &local, local.height(), local.tip_hash())?;
+    Ok(hf135_local_mining_report(&local))
 }
 
 fn prioritized_outbound_peers(settings: &Settings, max_count: usize) -> Result<Vec<String>> {
@@ -7921,13 +7697,20 @@ fn merge_mempool_from_chain(
     source: &ChainState,
     settings: &Settings,
 ) -> Vec<Transaction> {
+    merge_mempool_transactions(local, &source.mempool, settings)
+}
+
+fn merge_mempool_transactions(
+    local: &mut ChainState,
+    source: &[Transaction],
+    settings: &Settings,
+) -> Vec<Transaction> {
     // HF124/v1.8.1: merge by txid with the same bounded batch-aware admission
     // used for peer mempool messages. A GUI/CLI snapshot carrying a share burst
     // must not rebuild confirmed pool context once per transaction while the
     // canonical owner is being reconciled.
     let known = local.mempool_txids();
     let candidates = source
-        .mempool
         .iter()
         .filter(|tx| !known.contains(&tx.txid()))
         .take(effective_mempool_max_transactions(settings))
@@ -8007,73 +7790,192 @@ fn pending_block_relay_path(settings: &Settings) -> PathBuf {
     PathBuf::from(&settings.node.data_dir).join("pending-block-relay.json")
 }
 
-fn write_pending_block_relay(settings: &Settings, pending: &PendingBlockRelay) -> Result<()> {
-    let path = pending_block_relay_path(settings);
-    crate::write_text_replace(&path, &serde_json::to_string_pretty(pending)?)
+// A persistent OS advisory lock coordinates CLI/node/GUI outbox transactions.
+// Never remove this lock file: replacing it would allow two distinct locked inodes.
+// No network I/O is performed under this short, bounded local lock.
+fn hf135_pending_relay_lock(settings: &Settings) -> Result<fs::File> {
+    let path = PathBuf::from(&settings.node.data_dir).join("pending-block-relay.lock");
+    fs::create_dir_all(&settings.node.data_dir)?;
+    let file = fs::OpenOptions::new().read(true).write(true).create(true).open(path)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(err) => bail!("pending block relay lock unavailable: {err}"),
+        }
+    }
 }
 
-fn load_pending_block_relay(settings: &Settings) -> Result<Option<PendingBlockRelay>> {
+fn write_pending_block_relay_unlocked(settings: &Settings, pending: &PendingBlockRelay) -> Result<()> {
     let path = pending_block_relay_path(settings);
-    if !path.exists() {
-        return Ok(None);
-    }
+    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()));
+    let result = (|| -> Result<()> {
+        let body = serde_json::to_vec(pending)?;
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(&body)?;
+        file.sync_all()?;
+        drop(file);
+        // No move-aside fallback: if replacement is refused, retain the old
+        // outbox and return a visible error, never leave a crash-gap at its path.
+        fs::rename(&tmp, &path)?;
+        #[cfg(unix)]
+        fs::File::open(path.parent().context("outbox parent missing")?)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = fs::remove_file(&tmp); }
+    result
+}
+
+fn load_pending_block_relay_unlocked(settings: &Settings) -> Result<Option<PendingBlockRelay>> {
+    let path = pending_block_relay_path(settings);
     let raw = match fs::read_to_string(&path) {
         Ok(raw) => raw,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err.into()),
     };
-    let pending: PendingBlockRelay = match serde_json::from_str(&raw) {
-        Ok(pending) => pending,
-        Err(err) => {
-            let corrupt = path.with_file_name(format!(
-                "pending-block-relay.corrupt.{}.json",
-                hf125_now_secs()
-            ));
-            let _ = fs::rename(&path, &corrupt);
-            return Err(err.into());
-        }
-    };
+    let pending: PendingBlockRelay = serde_json::from_str(&raw)
+        .context("pending block relay record is corrupt; retained for inspection")?;
     if pending.version != HF125_PENDING_BLOCK_RELAY_VERSION
         || pending.network != settings.network.name
     {
-        let _ = fs::remove_file(path);
-        return Ok(None);
+        bail!("pending block relay record version/network mismatch");
     }
     Ok(Some(pending))
 }
 
-fn clear_pending_block_relay(settings: &Settings) {
-    let _ = fs::remove_file(pending_block_relay_path(settings));
+fn load_pending_block_relay(settings: &Settings) -> Result<Option<PendingBlockRelay>> {
+    let _lock = hf135_pending_relay_lock(settings)?;
+    load_pending_block_relay_unlocked(settings)
 }
 
+fn clear_pending_block_relay_if_hash(settings: &Settings, block_hash: &str) -> Result<bool> {
+    let _lock = hf135_pending_relay_lock(settings)?;
+    if load_pending_block_relay_unlocked(settings)?
+        .map(|pending| pending.block_hash == block_hash).unwrap_or(false)
+    {
+        fs::remove_file(pending_block_relay_path(settings))?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn new_pending_block_relay(settings: &Settings, block: &Block, height: u32) -> PendingBlockRelay {
+    PendingBlockRelay {
+        version: HF125_PENDING_BLOCK_RELAY_VERSION,
+        network: settings.network.name.clone(),
+        block_hash: block.block_hash().to_string(),
+        height,
+        block: block.clone(),
+        created_unix: hf125_now_secs(),
+        last_attempt_unix: 0,
+        attempts: 0,
+        last_acknowledgements: 0,
+        last_error: String::new(),
+        last_stale_parent_height: 0,
+        last_stale_parent_tip: String::new(),
+        last_stale_parent_reports: 0,
+        last_official_stale_parent_reports: 0,
+    }
+}
+
+// A late relay attempt must never replace a newer target. Only the accepted-
+// block enqueue path below may coalesce the outbox to the current active tip.
 fn schedule_pending_block_relay(settings: &Settings, block: &Block, height: u32) -> Result<()> {
-    let block_hash = block.block_hash().to_string();
+    let _lock = hf135_pending_relay_lock(settings)?;
+    if load_pending_block_relay_unlocked(settings)?.is_none() {
+        write_pending_block_relay_unlocked(settings, &new_pending_block_relay(settings, block, height))?;
+    }
+    Ok(())
+}
+
+fn hf135_retry_due(last_attempt_unix: u64, now: u64) -> bool {
+    last_attempt_unix == 0 || now.saturating_sub(last_attempt_unix) >= HF125_BLOCK_RELAY_RETRY_SECS
+}
+
+fn hf135_claim_pending_attempt(settings: &Settings, block_hash: &str) -> Result<bool> {
+    let _lock = hf135_pending_relay_lock(settings)?;
+    let Some(mut pending) = load_pending_block_relay_unlocked(settings)? else { return Ok(false); };
     let now = hf125_now_secs();
-    let existing = load_pending_block_relay(settings).ok().flatten();
-    let pending = match existing {
-        Some(mut existing) if existing.block_hash == block_hash => {
-            existing.block = block.clone();
-            existing.height = height;
-            existing
+    if pending.block_hash != block_hash || !hf135_retry_due(pending.last_attempt_unix, now) {
+        return Ok(false);
+    }
+    pending.last_attempt_unix = now;
+    write_pending_block_relay_unlocked(settings, &pending)?;
+    Ok(true)
+}
+
+/// HF135: persist one coalesced active-tip relay target and return immediately.
+/// Mining eligibility never reads this outbox or depends on peer acknowledgements.
+/// Ancestors remain available through normal validated P2P suffix synchronization.
+/// An outbox error is observable but does not roll back an accepted local block.
+pub fn queue_mined_block_relay(settings: &Settings, block: &Block, height: u32) -> Result<BlockRelayReport> {
+    if !settings.p2p.enabled {
+        return Ok(BlockRelayReport { block_hash: block.block_hash().to_string(), ..BlockRelayReport::default() });
+    }
+    let report = {
+        let _lock = hf135_pending_relay_lock(settings)?;
+        // The caller just accepted this exact block through atomic consensus
+        // persistence. Read only the small commit identity here, never replay
+        // the chain or wait for the live owner while holding the outbox lock.
+        let committed = fast_storage_identity(settings)?
+            .context("accepted block has no committed storage identity")?;
+        if committed.committed_height != height || committed.tip_hash != block.block_hash() {
+            // A newer commit won the race. Its enqueue operation owns the new
+            // target; an older completion must not replace or clear that work.
+            return Ok(BlockRelayReport { block_hash: block.block_hash().to_string(), height,
+                ..BlockRelayReport::default() });
         }
-        _ => PendingBlockRelay {
-            version: HF125_PENDING_BLOCK_RELAY_VERSION,
-            network: settings.network.name.clone(),
-            block_hash,
-            height,
-            block: block.clone(),
-            created_unix: now,
-            last_attempt_unix: 0,
-            attempts: 0,
-            last_acknowledgements: 0,
-            last_error: String::new(),
-            last_stale_parent_height: 0,
-            last_stale_parent_tip: String::new(),
-            last_stale_parent_reports: 0,
-            last_official_stale_parent_reports: 0,
-        },
+        let pending = match load_pending_block_relay_unlocked(settings)? {
+            Some(pending) if pending.block_hash == block.block_hash().to_string() => pending,
+            _ => new_pending_block_relay(settings, block, height),
+        };
+        write_pending_block_relay_unlocked(settings, &pending)?;
+        BlockRelayReport { block_hash: pending.block_hash, height: pending.height,
+            pending_retry: true, ..BlockRelayReport::default() }
     };
-    write_pending_block_relay(settings, &pending)
+    hf135_start_block_relay_worker(settings)?;
+    Ok(report)
+}
+
+const HF135_RELAY_PASSES_PER_WORKER: usize = 2;
+
+fn hf135_run_relay_passes(mut attempt: impl FnMut() -> Result<Option<BlockRelayReport>>) {
+    for _ in 0..HF135_RELAY_PASSES_PER_WORKER {
+        match attempt() {
+            Ok(Some(report)) => eprintln!("block delivery: {}", report.summary()),
+            Ok(None) => break,
+            Err(err) => { eprintln!("pending block delivery warning: {err:#}"); break; }
+        }
+    }
+}
+
+fn hf135_start_block_relay_worker(settings: &Settings) -> Result<()> {
+    if HF125_BLOCK_RETRY_RUNNING.swap(true, Ordering::AcqRel) { return Ok(()); }
+    let settings = settings.clone();
+    if let Err(err) = thread::Builder::new().name("qub-block-retry".to_string()).spawn(move || {
+        let _reset = Hf125BlockRetryGuard;
+        // Two bounded passes also pick up a newer tip queued during the first.
+        // A persistent node's heartbeat handles subsequent/backed-off retries.
+        hf135_run_relay_passes(|| relay_pending_block_now(&settings));
+    }) {
+        HF125_BLOCK_RETRY_RUNNING.store(false, Ordering::Release);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// Short-lived CLI commands give the background worker one bounded delivery
+/// window only after all requested templates are finished. Durable pending work
+/// survives exit and is retried when the node next runs.
+pub fn wait_for_block_relay_on_exit() {
+    let deadline = Instant::now() + Duration::from_secs(HF125_BLOCK_RELAY_TOTAL_SECS + 1);
+    while HF125_BLOCK_RETRY_RUNNING.load(Ordering::Acquire) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn pending_block_relay_waiting(settings: &Settings, local: &ChainState) -> bool {
@@ -8494,140 +8396,13 @@ fn update_block_relay_report(report: &mut BlockRelayReport, result: BlockRelayPe
     report.peer_results.push(result);
 }
 
-fn broadcast_block_confirmed_internal(
-    settings: &Settings,
-    block: &Block,
-    source_peer: Option<&str>,
-    track_pending: bool,
-) -> Result<BlockRelayReport> {
-    let deadline = Instant::now() + Duration::from_secs(HF125_BLOCK_RELAY_TOTAL_SECS);
-    let deadline = hf130_effective_deadline(deadline);
-    let _hf130_io_scope = Hf130IoScope::deadline(deadline);
-    let _relay_guard = loop {
-        let left = hf130_io_remaining(deadline)?;
-        match hf125_block_relay_lock().try_lock() {
-            Ok(guard) => break guard,
-            Err(TryLockError::Poisoned(_)) => bail!("HF125 block-relay mutex poisoned"),
-            Err(TryLockError::WouldBlock) => thread::sleep(left.min(Duration::from_millis(20))),
-        }
-    };
-    let block_hash = block.block_hash().to_string();
-    let chain = if let Some(live) = live_chain_snapshot(settings) {
-        live
-    } else if let Ok(committed) = load_committed_chain(settings, false) {
-        committed
-    } else {
-        load_chain_for_hf90_catchup(settings)?
-    };
-    let height = chain
-        .blocks
-        .iter()
-        .position(|candidate| candidate.block_hash().to_string() == block_hash)
-        .map(|height| height as u32)
-        .unwrap_or_else(|| chain.height().saturating_add(1));
-
-    if track_pending {
-        schedule_pending_block_relay(settings, block, height)?;
-    }
-
-    let source = source_peer.map(normalize_peer_addr).unwrap_or_default();
-    let peers = prioritized_outbound_peers(
-        settings,
-        HF125_BLOCK_RELAY_MAX_PEERS
-            .max(settings.p2p.max_outbound_peers)
-            .min(48),
-    )?
-    .into_iter()
-    .filter(|addr| source.is_empty() || normalize_peer_addr(addr) != source)
-    .take(HF125_BLOCK_RELAY_MAX_PEERS)
-    .collect::<Vec<_>>();
-
-    let official_attempts = peers
-        .iter()
-        .filter(|addr| is_official_block_relay_peer(settings, addr))
-        .count();
-    let mut report = BlockRelayReport {
-        block_hash,
-        height,
-        attempts: peers.len(),
-        official_attempts,
-        ..BlockRelayReport::default()
-    };
-    if peers.is_empty() {
-        report.pending_retry = track_pending;
-        return Ok(report);
-    }
-
-    let inherited = hf130_io_context();
-    let controller_owned = inherited.cancel.is_some();
-    let relay_done = Arc::new(AtomicBool::new(false));
-    let mut workers = Vec::new();
-    let (sender, receiver) = mpsc::channel();
-    for addr in peers {
-        let mut worker_context = inherited.clone();
-        if controller_owned { worker_context.completion = Some(relay_done.clone()); }
-        let sender = sender.clone();
-        let error_sender = sender.clone();
-        let settings = settings.clone();
-        let block = block.clone();
-        let chain = chain.clone();
-        let peer = addr.clone();
-        let official = is_official_block_relay_peer(&settings, &addr);
-        if let Err(err) = thread::Builder::new()
-            .name("qub-block-submit".to_string())
-            .spawn(move || {
-                let _scope = Hf130IoScope::enter(worker_context);
-                let _ = sender.send(submit_block_to_peer(&settings, &addr, &block, &chain));
-            })
-            .map(|handle| { if controller_owned { workers.push(handle); } })
-        {
-            let _ = error_sender.send(BlockRelayPeerResult {
-                peer,
-                official,
-                transport: "spawn_error".to_string(),
-                status: "transport_error".to_string(),
-                reason: format!("could not allocate block-submit worker: {err}"),
-                ..BlockRelayPeerResult::default()
-            });
-        }
-    }
-    drop(sender);
-
-    while report.peer_results.len() < report.attempts && Instant::now() < deadline {
-        let wait = match hf130_io_remaining(deadline) {
-            Ok(left) => left,
-            Err(_) => break,
-        };
-        match receiver.recv_timeout(wait.min(Duration::from_millis(200))) {
-            Ok(result) => {
-                update_block_relay_report(&mut report, result);
-                if report.delivered() {
-                    break;
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    // A mining controller may retire only after its network workers return.
-    // Completion cancels redundant attempts without setting the user's Stop.
-    relay_done.store(true, Ordering::Relaxed);
-    for worker in workers { let _ = worker.join(); }
-    while let Ok(result) = receiver.try_recv() {
-        update_block_relay_report(&mut report, result);
-    }
-    if !report.delivered() {
-        report.timed_out = report
-            .timed_out
-            .saturating_add(report.attempts.saturating_sub(report.peer_results.len()));
-    }
-
+fn hf135_record_relay_completion(settings: &Settings, report: &BlockRelayReport) -> Result<()> {
     if report.delivered() {
-        clear_pending_block_relay(settings);
-        report.pending_retry = false;
-    } else if track_pending {
+        clear_pending_block_relay_if_hash(settings, &report.block_hash)?;
+    } else {
         let now = hf125_now_secs();
-        if let Ok(Some(mut pending)) = load_pending_block_relay(settings) {
+        let _lock = hf135_pending_relay_lock(settings)?;
+        if let Some(mut pending) = load_pending_block_relay_unlocked(settings)? {
             if pending.block_hash == report.block_hash {
                 pending.last_attempt_unix = now;
                 pending.attempts = pending.attempts.saturating_add(report.attempts as u64);
@@ -8673,11 +8448,141 @@ fn broadcast_block_confirmed_internal(
                 // transport-only retry. The record is scoped to this exact local
                 // block hash and is still combined with fresh HTTP/TCP/direct
                 // evidence before HF126 can re-anchor.
-                let _ = write_pending_block_relay(settings, &pending);
+                write_pending_block_relay_unlocked(settings, &pending)?;
             }
         }
-        report.pending_retry = true;
     }
+    Ok(())
+}
+
+fn broadcast_block_confirmed_internal(
+    settings: &Settings,
+    block: &Block,
+    source_peer: Option<&str>,
+    track_pending: bool,
+) -> Result<BlockRelayReport> {
+    let deadline = Instant::now() + Duration::from_secs(HF125_BLOCK_RELAY_TOTAL_SECS);
+    let deadline = hf130_effective_deadline(deadline);
+    let _hf130_io_scope = Hf130IoScope::deadline(deadline);
+    let _relay_guard = loop {
+        let left = hf130_io_remaining(deadline)?;
+        match hf125_block_relay_lock().try_lock() {
+            Ok(guard) => break guard,
+            Err(TryLockError::Poisoned(_)) => bail!("HF125 block-relay mutex poisoned"),
+            Err(TryLockError::WouldBlock) => thread::sleep(left.min(Duration::from_millis(20))),
+        }
+    };
+    let block_hash = block.block_hash().to_string();
+    let chain = load_chain_for_hf132_validated_catchup(settings)?;
+    let height = chain
+        .blocks
+        .iter()
+        .position(|candidate| candidate.block_hash().to_string() == block_hash)
+        .map(|height| height as u32)
+        .unwrap_or_else(|| chain.height().saturating_add(1));
+
+    if track_pending {
+        schedule_pending_block_relay(settings, block, height)?;
+        if !hf135_claim_pending_attempt(settings, &block_hash)? {
+            return Ok(BlockRelayReport { block_hash, height, pending_retry: true, ..BlockRelayReport::default() });
+        }
+    }
+
+    let source = source_peer.map(normalize_peer_addr).unwrap_or_default();
+    let peers = prioritized_outbound_peers(
+        settings,
+        HF125_BLOCK_RELAY_MAX_PEERS
+            .max(settings.p2p.max_outbound_peers)
+            .min(48),
+    )?
+    .into_iter()
+    .filter(|addr| source.is_empty() || normalize_peer_addr(addr) != source)
+    .take(HF125_BLOCK_RELAY_MAX_PEERS)
+    .collect::<Vec<_>>();
+
+    let official_attempts = peers
+        .iter()
+        .filter(|addr| is_official_block_relay_peer(settings, addr))
+        .count();
+    let mut report = BlockRelayReport {
+        block_hash,
+        height,
+        attempts: peers.len(),
+        official_attempts,
+        ..BlockRelayReport::default()
+    };
+    if peers.is_empty() {
+        report.pending_retry = track_pending;
+        return Ok(report);
+    }
+
+    let inherited = hf130_io_context();
+    let relay_done = Arc::new(AtomicBool::new(false));
+    let mut workers = Vec::new();
+    let (sender, receiver) = mpsc::channel();
+    for addr in peers {
+        let mut worker_context = inherited.clone();
+        worker_context.completion = Some(relay_done.clone());
+        let sender = sender.clone();
+        let error_sender = sender.clone();
+        let settings = settings.clone();
+        let block = block.clone();
+        let chain = chain.clone();
+        let peer = addr.clone();
+        let official = is_official_block_relay_peer(&settings, &addr);
+        if let Err(err) = thread::Builder::new()
+            .name("qub-block-submit".to_string())
+            .spawn(move || {
+                let _scope = Hf130IoScope::enter(worker_context);
+                let _ = sender.send(submit_block_to_peer(&settings, &addr, &block, &chain));
+            })
+            .map(|handle| workers.push(handle))
+        {
+            let _ = error_sender.send(BlockRelayPeerResult {
+                peer,
+                official,
+                transport: "spawn_error".to_string(),
+                status: "transport_error".to_string(),
+                reason: format!("could not allocate block-submit worker: {err}"),
+                ..BlockRelayPeerResult::default()
+            });
+        }
+    }
+    drop(sender);
+
+    while report.peer_results.len() < report.attempts && Instant::now() < deadline {
+        let wait = match hf130_io_remaining(deadline) {
+            Ok(left) => left,
+            Err(_) => break,
+        };
+        match receiver.recv_timeout(wait.min(Duration::from_millis(200))) {
+            Ok(result) => {
+                update_block_relay_report(&mut report, result);
+                if report.delivered() {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    // A mining controller may retire only after its network workers return.
+    // Completion cancels redundant attempts without setting the user's Stop.
+    relay_done.store(true, Ordering::Relaxed);
+    for worker in workers { let _ = worker.join(); }
+    while let Ok(result) = receiver.try_recv() {
+        update_block_relay_report(&mut report, result);
+    }
+    if !report.delivered() {
+        report.timed_out = report
+            .timed_out
+            .saturating_add(report.attempts.saturating_sub(report.peer_results.len()));
+    }
+
+    if report.delivered() || track_pending {
+        hf135_record_relay_completion(settings, &report)?;
+    }
+    report.pending_retry = track_pending && !report.delivered();
 
     Ok(report)
 }
@@ -8735,16 +8640,17 @@ pub fn relay_pending_block_now(settings: &Settings) -> Result<Option<BlockRelayR
     let Some(pending) = load_pending_block_relay(settings)? else {
         return Ok(None);
     };
-    let local = load_chain_for_hf90_catchup(settings)?;
+    let local = load_chain_for_hf132_validated_catchup(settings)?;
     if local
         .blocks
         .get(pending.height as usize)
         .map(|block| block.block_hash().to_string())
         != Some(pending.block_hash.clone())
     {
-        clear_pending_block_relay(settings);
+        clear_pending_block_relay_if_hash(settings, &pending.block_hash)?;
         return Ok(None);
     }
+    if !hf135_retry_due(pending.last_attempt_unix, hf125_now_secs()) { return Ok(None); }
     broadcast_block_confirmed_internal(settings, &pending.block, None, true).map(Some)
 }
 
@@ -8782,43 +8688,9 @@ pub fn relay_pending_txs_now(settings: &Settings) -> Result<Vec<TxRelayReport>> 
 
 fn retry_pending_block_relay(
     settings: &Settings,
-    chain: &Arc<Mutex<ChainState>>,
+    _chain: &Arc<Mutex<ChainState>>,
 ) -> Result<Option<BlockRelayReport>> {
-    let Some(pending) = load_pending_block_relay(settings)? else {
-        return Ok(None);
-    };
-    let (local_height, local_at_height) = {
-        let snapshot = chain
-            .lock()
-            .map_err(|_| anyhow::anyhow!("chain mutex poisoned"))?;
-        (
-            snapshot.height(),
-            snapshot
-                .blocks
-                .get(pending.height as usize)
-                .map(Block::block_hash),
-        )
-    };
-    match local_at_height {
-        Some(hash) if hash.to_string() == pending.block_hash => {
-            if local_height > pending.height {
-                clear_pending_block_relay(settings);
-                return Ok(None);
-            }
-        }
-        _ => {
-            clear_pending_block_relay(settings);
-            return Ok(None);
-        }
-    }
-    if pending.last_attempt_unix > 0
-        && hf125_now_secs().saturating_sub(pending.last_attempt_unix)
-            < HF125_BLOCK_RELAY_RETRY_SECS
-    {
-        return Ok(None);
-    }
-    let report = broadcast_block_confirmed_internal(settings, &pending.block, None, true)?;
-    Ok(Some(report))
+    relay_pending_block_now(settings)
 }
 
 pub fn broadcast_block(settings: &Settings, block: &Block) -> Result<usize> {
@@ -11943,16 +11815,16 @@ pub fn local_relay_status(settings: &Settings) -> (bool, bool, String) {
 }
 
 fn local_lan_ip(settings: &Settings) -> Option<IpAddr> {
+    // Route inspection must never perform unbounded DNS inside a bounded
+    // submit worker (or while filtering its peers). UDP connect selects a local
+    // interface without sending a packet; hostname dialing has its own bounded
+    // resolver in connect_peer.
     for bootnode in &settings.p2p.bootnodes {
-        if let Ok(addrs) = normalize_peer_addr(bootnode).to_socket_addrs() {
-            for socket_addr in addrs {
-                if let Some(ip) = local_ip_to(socket_addr) {
-                    return Some(ip);
-                }
-            }
+        if let Ok(socket_addr) = normalize_peer_addr(bootnode).parse::<SocketAddr>() {
+            if let Some(ip) = local_ip_to(socket_addr) { return Some(ip); }
         }
     }
-    local_ip_to("8.8.8.8:80".to_socket_addrs().ok()?.next()?)
+    local_ip_to(SocketAddr::from(([8, 8, 8, 8], 80)))
 }
 
 fn local_ip_to(remote: SocketAddr) -> Option<IpAddr> {
@@ -11964,6 +11836,12 @@ fn local_ip_to(remote: SocketAddr) -> Option<IpAddr> {
     } else {
         Some(ip)
     }
+}
+
+// HF135: validated cumulative work is the only adoption preference for an
+// HTTP candidate. An official source cannot replace an equal-work local tip.
+fn hf135_strictly_better_work(candidate: &num_bigint::BigUint, local: &num_bigint::BigUint) -> bool {
+    candidate > local
 }
 
 fn prefer_peer_tip_on_equal_work(settings: &Settings, addr: &str) -> bool {
@@ -13527,7 +13405,7 @@ mod hf125_tests {
         assert_eq!(pending.last_official_stale_parent_reports, 0);
         assert!(pending_block_relay_waiting(&settings, &local));
 
-        clear_pending_block_relay(&settings);
+        clear_pending_block_relay_if_hash(&settings, &block.block_hash().to_string()).unwrap();
         assert!(load_pending_block_relay(&settings)
             .expect("load cleared relay")
             .is_none());
@@ -14128,3 +14006,15 @@ mod hf132_sync_liveness_tests {
     }
 
 }
+
+#[cfg(test)]
+#[path = "hf135_reconcile_memory_tests.rs"]
+mod hf135_reconcile_memory_tests;
+
+#[cfg(test)]
+#[path = "hf135_mining_tests.rs"]
+mod hf135_mining_tests;
+
+#[cfg(test)]
+#[path = "hf135_peer_metadata_tests.rs"]
+mod hf135_peer_metadata_tests;

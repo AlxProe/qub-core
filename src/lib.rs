@@ -20,10 +20,16 @@ mod elapsed_timer;
 pub use elapsed_timer::ElapsedTimer;
 mod coinbase_utxos;
 
+// Explicitly opt-in offline evidence tooling; absent from normal binaries.
+#[cfg(feature = "hf135-evidence")]
+pub mod hf135_evidence;
+
 #[cfg(test)]
 mod hf134_memory_reference;
 #[cfg(test)]
 mod hf134_memory_tests;
+#[cfg(test)]
+mod hf135_startup_tests;
 
 mod daa_v3;
 mod fast_storage;
@@ -1990,6 +1996,12 @@ impl ChainState {
     }
 
     pub fn revalidate_mempool(&mut self, settings: &Settings) -> usize {
+        // Historical replay has no pending transactions. Constructing a pool
+        // context here would rescan its share window after every block despite
+        // there being nothing to admit, evict or reorder.
+        if self.mempool.is_empty() {
+            return 0;
+        }
         let pending = self.mempool.as_ref().clone();
         self.rebuild_mempool_from(pending, settings)
     }
@@ -2017,14 +2029,7 @@ impl ChainState {
         validate_library_block(&block, &self.blocks, &self.utxos, height, settings)?;
         validate_verified_governance_block(&block, &self.blocks, &self.utxos, height, settings)?;
         validate_consensus_checkpoint(settings, height, block.block_hash())?;
-        if block.transactions.len() == 1 {
-            coinbase_utxos::connect(&block.transactions[0], &mut self.utxos, height)?;
-        } else {
-            // Keep the existing transactional path for transaction-bearing blocks.
-            let mut new_utxos = self.utxos.as_ref().clone();
-            connect_block_utxos(&block, &mut new_utxos, height)?;
-            self.utxos = Arc::new(new_utxos);
-        }
+        connect_validated_block_utxos(&block, &mut self.utxos, height)?;
         let hash = block.block_hash();
         Arc::make_mut(&mut self.blocks).push(block);
         Arc::make_mut(&mut self.mempool).retain(|tx| !txids.contains(&tx.txid()));
@@ -3546,7 +3551,11 @@ fn validate_block_transactions(
             );
         }
         fees += fee as u128;
-        connect_tx_utxos(tx, scratch.to_mut(), height, false)?;
+        // connect_tx_utxos is a no-op for pool shares. Do not materialize the
+        // borrowed UTXO map solely to call that no-op during historical replay.
+        if !is_pool_share_transaction(tx) {
+            connect_tx_utxos(tx, scratch.to_mut(), height, false)?;
+        }
     }
     validate_tx_stateless(&block.transactions[0], settings)?;
     let claim: u128 = block.transactions[0]
@@ -3568,6 +3577,29 @@ fn connect_block_utxos(
         connect_tx_utxos(tx, utxos, height, idx == 0)?;
     }
     Ok(())
+}
+
+// Called only after connect_block has completed every contextual/header/
+// feature/consensus check. Pool shares deliberately have no UTXO effects.
+// They still require all normal pool proof/signature/parent/capacity checks.
+fn connect_validated_block_utxos(
+    block: &Block,
+    utxos: &mut Arc<HashMap<OutPoint, CoinRecord>>,
+    height: u32,
+) -> Result<()> {
+    let coinbase = block.transactions.first().context("missing coinbase")?;
+    if block.transactions.iter().skip(1).all(is_pool_share_transaction) {
+        // A private historical replay now reuses its map for coinbase+shares,
+        // while a retained reader still triggers the required copy-on-write.
+        coinbase_utxos::connect(coinbase, utxos, height)
+    } else {
+        // Preserve transaction order, intra-block spends and all-or-nothing
+        // publication for blocks with actual UTXO-changing transactions.
+        let mut candidate = utxos.as_ref().clone();
+        connect_block_utxos(block, &mut candidate, height)?;
+        *utxos = Arc::new(candidate);
+        Ok(())
+    }
 }
 pub(crate) fn connect_tx_utxos(
     tx: &Transaction,
@@ -5348,6 +5380,16 @@ impl WalletFile {
         }
         if amount_units > HF106_MAX_STANDARD_JIN_SALE_BUY_UNITS {
             bail!("HF106 safety policy: split JIN buys into <= 50,000 JIN per transaction");
+        }
+        // HF135: reject reserved/invalid batches before selecting inputs or
+        // signing. Consensus still performs its independent next-height check.
+        let listing_total =
+            jin_swap_sale_listing_total_units_at_height(settings, listing_id, spend_height)?;
+        if listing_total == 0 {
+            bail!("This JIN sale batch is reserved for the QUB infusion bootstrap and is not for sale");
+        }
+        if amount_units > listing_total {
+            bail!("JIN sale amount exceeds this batch's available capacity");
         }
         let price_atoms = jin_swap_sale_price_atoms(settings, listing_id, amount_units)?;
         let (protocol_fee_atoms, miner_fee_atoms) =
@@ -8698,12 +8740,24 @@ fn jin_sale_sold_by_listing_with_mempool(
 
 pub fn jin_sale_listings(settings: &Settings, chain: &ChainState) -> Result<Vec<JinSaleListing>> {
     let sold = jin_sale_sold_by_listing_with_mempool(settings, chain)?;
+    jin_sale_listings_at_height(settings, &sold, chain.height().saturating_add(1))
+}
+
+fn jin_sale_listings_at_height(
+    settings: &Settings,
+    sold: &HashMap<u32, u128>,
+    display_height: u32,
+) -> Result<Vec<JinSaleListing>> {
     let count = jin_swap_sale_batch_count(settings)?;
-    let display_height = chain.height() + 1;
     let mut out = Vec::new();
     for listing_id in 0..count {
         let total_units =
             jin_swap_sale_listing_total_units_at_height(settings, listing_id, display_height)?;
+        // A reserved batch is not an unsold sale listing. Derive eligibility
+        // from the same height-aware capacity function used by consensus.
+        if total_units == 0 {
+            continue;
+        }
         let sold_units = sold.get(&listing_id).copied().unwrap_or(0).min(total_units);
         let remaining_units = total_units.saturating_sub(sold_units);
         out.push(JinSaleListing {
@@ -11272,3 +11326,6 @@ pub fn v1_feature_notice(settings: &Settings) -> String {
 
 #[cfg(test)]
 mod hf134_tests;
+
+#[cfg(test)]
+mod hf135_sale_tests;

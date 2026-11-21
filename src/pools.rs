@@ -1488,14 +1488,16 @@ pub fn validate_pools_block(
     }
 
     let mut context = PoolValidationContext::from_confirmed(settings, prior_blocks, height)?;
-    let mut scratch = base_utxos.clone();
+    // Pool shares have no UTXO effects. Borrow the confirmed set until a real
+    // spender is encountered; still validate every share/action and payout.
+    let mut scratch = std::borrow::Cow::Borrowed(base_utxos);
     let mut fees = 0u128;
 
     for tx in block.transactions.iter().skip(1) {
-        let fee = crate::validate_tx_contextual(tx, &scratch, height, settings, true)?;
-        context.validate_and_apply(tx, prior_blocks, &scratch, height, fee, settings)?;
+        let fee = crate::validate_tx_contextual(tx, scratch.as_ref(), height, settings, true)?;
+        context.validate_and_apply(tx, prior_blocks, scratch.as_ref(), height, fee, settings)?;
         if !is_pool_share_transaction(tx) {
-            crate::connect_tx_utxos(tx, &mut scratch, height, false)?;
+            crate::connect_tx_utxos(tx, scratch.to_mut(), height, false)?;
         }
         fees = fees.checked_add(fee as u128).context("fee overflow")?;
     }

@@ -1,0 +1,3 @@
+The published implementation, lockfiles, build scripts, runtime assets, configuration templates and tests match the frozen HF135 r3 manifest.
+Binary build-input identifier: d2936710c5f452b19715c39ceb52c4197fbffb0b
+Publication commit: see the v1.8.8-hf135 tag. This metadata-only publication commit is distinct from the private review commit.

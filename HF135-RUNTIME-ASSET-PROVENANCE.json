@@ -1,0 +1,1215 @@
+{
+  "schema": "QUB-HF135-PUBLIC-RUNTIME-ASSET-PROVENANCE-1",
+  "source_release": "v1.8.7-hf134",
+  "source_url": "https://github.com/AlxProe/qub-core/releases/download/v1.8.7-hf134/QUB-Core-v1.8.7-Windows-x64-mainnet.zip",
+  "retrieved_utc": "2026-11-15T18:23:25.189181+00:00",
+  "archive_bytes": 14330394,
+  "archive_sha256": "c861ccabf48933f65565c330935d24eb9fcd6e6a923610e59139ea72832e84a1",
+  "verification": "Exact archive SHA256 and size match checked-in release/HF134/RELEASE-PROVENANCE.json and public GitHub release asset digest; only regular assets/ files extracted with path/type/extension/size checks. No executable, config, wallet or chain file extracted. Asset contents unmodified.",
+  "asset_count": 200,
+  "asset_bytes": 3778104,
+  "files": [
+    {
+      "path": "assets/README.md",
+      "bytes": 348,
+      "sha256": "596b2e633accaf54feed37f392105ffeab7ee3cec8ee9b02ef7bc79f3fe04c28"
+    },
+    {
+      "path": "assets/address-balances-white.png",
+      "bytes": 1236,
+      "sha256": "2811f2783e016c05727188947715920ec8dfd961e453f8d76f1e7f478711e203"
+    },
+    {
+      "path": "assets/address-balances.png",
+      "bytes": 1212,
+      "sha256": "3a5d80adccaf995cb10ffa1f52cd5f8810808373cf1afcf3cbbf3dac6e2a3c86"
+    },
+    {
+      "path": "assets/auction-white.png",
+      "bytes": 368,
+      "sha256": "f67eff56889893b052b8af0d38e857c43bf17dea37c97401ad142eaa974526b5"
+    },
+    {
+      "path": "assets/auction.png",
+      "bytes": 355,
+      "sha256": "d538b9eb519c2a9cab7ecddda6adf991578399935ab40a923c446cc1850ea3ee"
+    },
+    {
+      "path": "assets/benchmark-white.png",
+      "bytes": 2957,
+      "sha256": "33a130569d26e8ad7be4e28ba06274fce33cd803d13c730febda553c3ca53545"
+    },
+    {
+      "path": "assets/benchmark.png",
+      "bytes": 763,
+      "sha256": "c2f89312b728eb33000fd49d6a6c1fba98b8b87139ef419994eb726d072a9520"
+    },
+    {
+      "path": "assets/best-block-white.png",
+      "bytes": 453,
+      "sha256": "cf611b6e2048f64534822213ef9a6a7e452ddb0483e919e9b7f4cb124e4a8e1b"
+    },
+    {
+      "path": "assets/best-block.png",
+      "bytes": 441,
+      "sha256": "cd3670184c726a021fb0cd2f28f03c269bfe4989f874c2bad3461bf3c5773225"
+    },
+    {
+      "path": "assets/block-target-white.png",
+      "bytes": 1537,
+      "sha256": "910735a75b9ba6b792f5f24eac392a7910829b6281147297a44c629fb56a1e90"
+    },
+    {
+      "path": "assets/block-target.png",
+      "bytes": 1504,
+      "sha256": "5de49926abfadfee0095d533b580be0132b7c70c37a6a7b60b4af5d5ad10d20e"
+    },
+    {
+      "path": "assets/bridge-white.png",
+      "bytes": 695,
+      "sha256": "4e13b3864abfdc988ae3c22c6b895de02ead9148e4fc382e28b53cbbe76c4501"
+    },
+    {
+      "path": "assets/bridge.png",
+      "bytes": 691,
+      "sha256": "4289627534b8c19db9c3c250048b1a35762fd3e7f63c9db21cbb23da49c950dd"
+    },
+    {
+      "path": "assets/buy-white.png",
+      "bytes": 727,
+      "sha256": "4ea8e4c2ed8e368fd1074ca16f777701539801ed17abeff2d740bf339bcad377"
+    },
+    {
+      "path": "assets/buy.png",
+      "bytes": 696,
+      "sha256": "8a42828b163a8671ffcab8e4d99312dd1d2aa3018b5f0ac5275093cbdf533cb8"
+    },
+    {
+      "path": "assets/check-now.png",
+      "bytes": 1794,
+      "sha256": "c5be7ce66e20c9f93532049e8c573e3589500e0005faf7acfcbe734102e43704"
+    },
+    {
+      "path": "assets/coinbase-maturity-white.png",
+      "bytes": 194,
+      "sha256": "9c45b43ef38c003edc252a624f054f8fea504be1b26105e18b4cb30a7573a74d"
+    },
+    {
+      "path": "assets/coinbase-maturity.png",
+      "bytes": 190,
+      "sha256": "a5863e1a3b6cb5d74918d695baa75a0f5d8a02f824c1fb69a92fa14e8d53901a"
+    },
+    {
+      "path": "assets/convert-white.png",
+      "bytes": 3190,
+      "sha256": "559c57dfa85510062ddc79912159c306e4fb02c6f1c9b63e3e8eff34655c81e9"
+    },
+    {
+      "path": "assets/convert.png",
+      "bytes": 3190,
+      "sha256": "559c57dfa85510062ddc79912159c306e4fb02c6f1c9b63e3e8eff34655c81e9"
+    },
+    {
+      "path": "assets/cpu-white.png",
+      "bytes": 334,
+      "sha256": "50ac02d4324035389a8508d7fd3680afead72bdae9ac881ca9105157f5b4e82c"
+    },
+    {
+      "path": "assets/cpu-workers-white.png",
+      "bytes": 975,
+      "sha256": "1be896d2933341e40123833090d060bcae3260dfb5854fde524e611756ef932a"
+    },
+    {
+      "path": "assets/cpu-workers.png",
+      "bytes": 968,
+      "sha256": "de3fcb49411037fe84b0a62e964c1d2d090afeb23ad139dd161f1b24cb7a2184"
+    },
+    {
+      "path": "assets/cpu.png",
+      "bytes": 348,
+      "sha256": "331199d3a9c0f29b80c350ba8721c37a6ecfe1c63cdb9160785d6ac713a27a0c"
+    },
+    {
+      "path": "assets/crypto-white.png",
+      "bytes": 3590,
+      "sha256": "9863e10b13c5eafa416f6c191af8da1d821ad5347e26c9db6695a62f1ef914d2"
+    },
+    {
+      "path": "assets/crypto.png",
+      "bytes": 3527,
+      "sha256": "f2c9fff4209692d18b1179d49bece98775b6c1ef3eed88b0a6e4df49c7a19206"
+    },
+    {
+      "path": "assets/csv-export.png",
+      "bytes": 934,
+      "sha256": "67d54f8157a7a60030f6ecbaee1b874eafec20e8d599854afceeacec3afd75d5"
+    },
+    {
+      "path": "assets/csv-import.png",
+      "bytes": 933,
+      "sha256": "2014414174ca2cbe04fd458f50ea93615c3a800f13e44c8152d58310d54ddf42"
+    },
+    {
+      "path": "assets/danger-zone.png",
+      "bytes": 1168,
+      "sha256": "35d499d61c1cf75e814aa86e0a26434642e3cce64eab4e9c542fc2d10c118edd"
+    },
+    {
+      "path": "assets/dark-white.png",
+      "bytes": 2592,
+      "sha256": "5107daa6d94f230642c4442b401ab66352b740cad41eea098a1d3a077903e90a"
+    },
+    {
+      "path": "assets/dark.png",
+      "bytes": 538,
+      "sha256": "658ffae8fcd47ad1f304741c973447fa73ae5b2b4c6f80f2a5acb217ce3cbb6a"
+    },
+    {
+      "path": "assets/data-dir-white.png",
+      "bytes": 1961,
+      "sha256": "c56210d89e3d18ea3216c4ae6a61efc1062ec84a5127eb53eead30f47f010e7d"
+    },
+    {
+      "path": "assets/data-dir.png",
+      "bytes": 238,
+      "sha256": "5e1a6b2952eb815d320b925dfa87a699dbff5ff3f4d60ded2851e2592aac0a74"
+    },
+    {
+      "path": "assets/delete-local-private-keys.png",
+      "bytes": 914,
+      "sha256": "c8ac4341572735f7ce2e794496747b88c4374700bc7f5d12e720ec8c6a1d604e"
+    },
+    {
+      "path": "assets/duty-white.png",
+      "bytes": 921,
+      "sha256": "74d8117e5960fad7602ffc7d8a04c89618c2ded15d0b31d12e76331723970848"
+    },
+    {
+      "path": "assets/duty.png",
+      "bytes": 888,
+      "sha256": "8808e28fd396f5e0a0df5aa807f9642fdc4636123aac5e02ca97a9fc429778ed"
+    },
+    {
+      "path": "assets/enj-white.png",
+      "bytes": 4158,
+      "sha256": "5738ac941dce851f74d8dffc1b1df2ef9a98b3764da2a45108cbefb5d65d5707"
+    },
+    {
+      "path": "assets/enj.png",
+      "bytes": 4158,
+      "sha256": "5738ac941dce851f74d8dffc1b1df2ef9a98b3764da2a45108cbefb5d65d5707"
+    },
+    {
+      "path": "assets/eth-white.png",
+      "bytes": 3463,
+      "sha256": "bc84ecfe3fde6e19e32885a0caa1634b270db1986c14f942a3a95693e0af7d72"
+    },
+    {
+      "path": "assets/eth.png",
+      "bytes": 3463,
+      "sha256": "bc84ecfe3fde6e19e32885a0caa1634b270db1986c14f942a3a95693e0af7d72"
+    },
+    {
+      "path": "assets/eur-white.png",
+      "bytes": 3771,
+      "sha256": "62627ffbe0c35265a3e72b07f82f28e28b397b6faeac4e46cb408a99d3539e49"
+    },
+    {
+      "path": "assets/eur.png",
+      "bytes": 3603,
+      "sha256": "97ee2a13e3af639a3daa330e0060db2d6e96a040bcd21286c170e57dd58966b1"
+    },
+    {
+      "path": "assets/eurc-white.png",
+      "bytes": 8290,
+      "sha256": "7a62d419869ca3f7ce2d7be3ed5316b0c8edcc8542a3a2369994bd6b5a47b84d"
+    },
+    {
+      "path": "assets/eurc.png",
+      "bytes": 8290,
+      "sha256": "7a62d419869ca3f7ce2d7be3ed5316b0c8edcc8542a3a2369994bd6b5a47b84d"
+    },
+    {
+      "path": "assets/eurj-white.png",
+      "bytes": 6735,
+      "sha256": "f8bd229436e6872ce247024d9eedfd676bac4ec1c4a2d7c5b6b4a016c92a1f15"
+    },
+    {
+      "path": "assets/eurj.png",
+      "bytes": 6735,
+      "sha256": "f8bd229436e6872ce247024d9eedfd676bac4ec1c4a2d7c5b6b4a016c92a1f15"
+    },
+    {
+      "path": "assets/eurs-white.png",
+      "bytes": 13642,
+      "sha256": "20eeb40b4e7d4b6241fc5b9c1bb2f5c1096ee2de81823fa2dcd91858299acf5d"
+    },
+    {
+      "path": "assets/eurs.png",
+      "bytes": 13642,
+      "sha256": "20eeb40b4e7d4b6241fc5b9c1bb2f5c1096ee2de81823fa2dcd91858299acf5d"
+    },
+    {
+      "path": "assets/failed.png",
+      "bytes": 1418,
+      "sha256": "4865412d23498d1a3938edacc35f37ae5635fa25f7e4df93e541ddeb88842a03"
+    },
+    {
+      "path": "assets/flags/de-DE.png",
+      "bytes": 180,
+      "sha256": "019847eec6c8d65ebaad5abc99b90a4a91c82e7a4bf9ebc0b52e6f8f139746f7"
+    },
+    {
+      "path": "assets/flags/el-GR.png",
+      "bytes": 388,
+      "sha256": "1db50fac3db06996ae94bd986bcf6ab3533a43a8f4809cb0406b637dd56d1078"
+    },
+    {
+      "path": "assets/flags/en-US.png",
+      "bytes": 327,
+      "sha256": "9046e18407c4fded9e0cc472a272ea12127830ef09c9db42622d6532aab34f4f"
+    },
+    {
+      "path": "assets/flags/es-ES.png",
+      "bytes": 672,
+      "sha256": "e8848871249676e876fb9a2419702e42dc76ece48e23a6533d04ee88fb239503"
+    },
+    {
+      "path": "assets/flags/fr-FR.png",
+      "bytes": 169,
+      "sha256": "fb20ccecb98e5967f68c41ac405dcbd8b436917f599da7a0a11a8c12f44dbd3e"
+    },
+    {
+      "path": "assets/flags/ja-JP.png",
+      "bytes": 399,
+      "sha256": "77d41d8d56d1811c66e82478b21c255d2968acc67fff242ad6190d23917438e5"
+    },
+    {
+      "path": "assets/flags/ko-KR.png",
+      "bytes": 1155,
+      "sha256": "6256ec9cbee3c0bbb6c197e14e0db0e85b609d7c5af9c7a89d872972566a4eb0"
+    },
+    {
+      "path": "assets/flags/zh-CN.png",
+      "bytes": 391,
+      "sha256": "b6be4168ea62e4c10407579e756eba1628d355a8f85987bf9012d69cc1ed9ccc"
+    },
+    {
+      "path": "assets/fonts/Ubuntu-BoldItalic.ttf",
+      "bytes": 354956,
+      "sha256": "875d776e7f33c50b1d1b594791da0eba9865648f232f08bcba00bba9dfa01d96"
+    },
+    {
+      "path": "assets/full-to-left-white.png",
+      "bytes": 2415,
+      "sha256": "40826e13c652a505072fe91067511185f846b608ab8ab87b4ed3f22fcfeabbb6"
+    },
+    {
+      "path": "assets/full-to-left.png",
+      "bytes": 2526,
+      "sha256": "091e429657abab6658ccd41797f3ae39ae42bdbb48ddd0d414dbed325a7eaac7"
+    },
+    {
+      "path": "assets/full-to-right-white.png",
+      "bytes": 2699,
+      "sha256": "a398e977e84e872bacaa91f7fb35b5002f88e92c973a0a39b8f4769b297fcfcd"
+    },
+    {
+      "path": "assets/full-to-right.png",
+      "bytes": 2544,
+      "sha256": "ef9bc4b83287f98bbd767abb4a3249fbf6503e8edbaf417e044dc843534b24d4"
+    },
+    {
+      "path": "assets/gold-white.png",
+      "bytes": 616,
+      "sha256": "a6a83457e702033e57e99fe70a2ad85a82a2c28a7c815818dc705763aa1aa579"
+    },
+    {
+      "path": "assets/gold.png",
+      "bytes": 616,
+      "sha256": "a6a83457e702033e57e99fe70a2ad85a82a2c28a7c815818dc705763aa1aa579"
+    },
+    {
+      "path": "assets/gpu-white.png",
+      "bytes": 606,
+      "sha256": "1e4022c5565191e577503750ec0849ab67aaae0fdc6987d7e736816546a6cfdb"
+    },
+    {
+      "path": "assets/gpu.png",
+      "bytes": 605,
+      "sha256": "8e19de6c969a7f326cbb3e1dcf230775cbdd4587610c7f838b3afd8568e12796"
+    },
+    {
+      "path": "assets/halving-interval-white.png",
+      "bytes": 4095,
+      "sha256": "f2e6dab7b7f434c954e690f94921c31a5836d7a96ec2e64dd0836f38fbbdf27e"
+    },
+    {
+      "path": "assets/halving-interval.png",
+      "bytes": 4019,
+      "sha256": "5d90fff0b3cc2002b4f7fb96915ed279e4b372702fead3031609343779d36c29"
+    },
+    {
+      "path": "assets/hashrate-white.png",
+      "bytes": 2607,
+      "sha256": "c408af59a0b815af51c73adc9debb2201b21fbc583bbbac7ac0c31affda4a4f3"
+    },
+    {
+      "path": "assets/hashrate.png",
+      "bytes": 465,
+      "sha256": "320b9033d462f3aadd1ad16799521cae98cdd97980f0c5a70f0688cc2abd0bd5"
+    },
+    {
+      "path": "assets/height-white.png",
+      "bytes": 813,
+      "sha256": "ee61c5cd43e337acd7c069942640b56e12216490dcae4af9af1759e7ba30beec"
+    },
+    {
+      "path": "assets/height.png",
+      "bytes": 811,
+      "sha256": "49a3367c07afaf73d0c3b121e03e2b9fea2d3b1dfba5d0c20e9a6d2764f15fbb"
+    },
+    {
+      "path": "assets/i-white.png",
+      "bytes": 992,
+      "sha256": "6c8f5c676de7ddb3e843bcab6a23518525c06502f91e13005bde5091763ca82f"
+    },
+    {
+      "path": "assets/i.png",
+      "bytes": 965,
+      "sha256": "f6837e7fa8dc48b488533b37af1d3f662baaaf8a247a9c29109a801e2732fe09"
+    },
+    {
+      "path": "assets/immature-white.png",
+      "bytes": 1560,
+      "sha256": "2cfd6c93f9e49cf0d0c09e3ac9dbb9dcccb6163f3e2f3af055f639d088257f91"
+    },
+    {
+      "path": "assets/immature.png",
+      "bytes": 1506,
+      "sha256": "36d73aee5117fffb3ca9582993be31636b35fe41147689483e32cef0762a643f"
+    },
+    {
+      "path": "assets/import-private-key-white.png",
+      "bytes": 429,
+      "sha256": "58fb843265c1918a3c3e796590b1c3d1d996cf4122edb8e6a74941d127dff59a"
+    },
+    {
+      "path": "assets/import-private-key.png",
+      "bytes": 427,
+      "sha256": "0d41e2141c576732732e99d247868973ff5ef7ce9c0a0f5d1e734b8c3455a6ea"
+    },
+    {
+      "path": "assets/infuse-white.png",
+      "bytes": 3152,
+      "sha256": "4ce3e6d86c9f0e3e0ec7e8eb239f5e30b9a0bd511f588f7c97aa5ebc0f5a38a8"
+    },
+    {
+      "path": "assets/infuse.png",
+      "bytes": 3092,
+      "sha256": "fab1d4ff9e0150db29dd0e75cf59fb727b3ead0eb4f8cfc40c64f1405ec9a522"
+    },
+    {
+      "path": "assets/install-and-restart.png",
+      "bytes": 762,
+      "sha256": "000820889732f44e0a8f690c685c21f9197bfbf8c72d8fc56c1a9332e7558d0a"
+    },
+    {
+      "path": "assets/jin-coin-logo.png",
+      "bytes": 48844,
+      "sha256": "bbe7b3a9abe4c98b21f091418ed1594f853750c4c391c254d2757ddd1f657173"
+    },
+    {
+      "path": "assets/jin-token-white.png",
+      "bytes": 79247,
+      "sha256": "a6aab65992532d4421bcb121bf83dd8ba956afaf538ec8ee9dfe2a47297e4f59"
+    },
+    {
+      "path": "assets/jin-token.png",
+      "bytes": 79247,
+      "sha256": "a6aab65992532d4421bcb121bf83dd8ba956afaf538ec8ee9dfe2a47297e4f59"
+    },
+    {
+      "path": "assets/jin.png",
+      "bytes": 3271,
+      "sha256": "da49b8eded3d22c25ef37f9c1ff49d4b82571f3ea4b48332f2d1a7c8bbcdc8d7"
+    },
+    {
+      "path": "assets/json-export.png",
+      "bytes": 897,
+      "sha256": "5c29be20a735f06c93dab4359d2b580cf48f6662c21481a961ac5862815a1fa1"
+    },
+    {
+      "path": "assets/light-white.png",
+      "bytes": 2859,
+      "sha256": "cabfb79228c6085a81dd3a95641edc79171d42fbb694b856bd6bf5810985ff2e"
+    },
+    {
+      "path": "assets/light.png",
+      "bytes": 594,
+      "sha256": "19d05a758e925d9a1edaa5c21c2222ac4722b389fc2c0d1f68e016b39392d7d1"
+    },
+    {
+      "path": "assets/list-asset-white.png",
+      "bytes": 408,
+      "sha256": "a20a67786e54d2337a39e8619a363731377428d2d9101cb14e6d575c8ad46124"
+    },
+    {
+      "path": "assets/list-asset.png",
+      "bytes": 417,
+      "sha256": "b3010355f2c5029da5754ff2a49c5381b14aca4fc56c3ea77bb723279ac94b15"
+    },
+    {
+      "path": "assets/list-white.png",
+      "bytes": 340,
+      "sha256": "42348b1e586173e64765ebe42fb8f3fcb9b988a6b7aede596a53d204ffee2dda"
+    },
+    {
+      "path": "assets/list.png",
+      "bytes": 337,
+      "sha256": "970f3b32605cad77ad8e4df2a842b0a8112d5040f4477e020519845a5a75473b"
+    },
+    {
+      "path": "assets/live-chain-data-white.png",
+      "bytes": 3027,
+      "sha256": "95ab189ea71dab361aa824ec13d554c572b21ca812f5bf2310ea93feb27a39d2"
+    },
+    {
+      "path": "assets/live-chain-data.png",
+      "bytes": 887,
+      "sha256": "f1bf29fad591106908f23ace1d5cd54d51c756630790b0ec47de419ae66d3de9"
+    },
+    {
+      "path": "assets/melt-white.png",
+      "bytes": 2655,
+      "sha256": "84c634ba65023c1dca7ff9e11d9f94455f801dc99cc82801b05bf9300e97f332"
+    },
+    {
+      "path": "assets/melt.png",
+      "bytes": 2394,
+      "sha256": "3e747f8804e20d23b92e65d91a216ae50ec3515108db062004e1c83a19ac5840"
+    },
+    {
+      "path": "assets/mempool-tx-white.png",
+      "bytes": 421,
+      "sha256": "af8631ce7d8bc7d5d1748d8847e513790ddae3bf09135d1195ce5d6e426b97ee"
+    },
+    {
+      "path": "assets/mempool-tx.png",
+      "bytes": 419,
+      "sha256": "6026085b582165aa1c687b6a9fe646a4800d012d76e86b8105f1178818f7642b"
+    },
+    {
+      "path": "assets/mined.mp3",
+      "bytes": 59904,
+      "sha256": "87341a0add0a64ce5a27412a165eba8a365a665f8c0cf6c56a6b02843d7524ac"
+    },
+    {
+      "path": "assets/miner-telemetry-white.png",
+      "bytes": 913,
+      "sha256": "c44d10c72d191cf0f52d15a74778209cdf7d98214436bbb377bc114abe33d22b"
+    },
+    {
+      "path": "assets/miner-telemetry.png",
+      "bytes": 869,
+      "sha256": "2f85e88f390f13eba603db246e9bd4d4b07b8b60234f42fdd6fbe21261898f04"
+    },
+    {
+      "path": "assets/mining-controls-white.png",
+      "bytes": 2788,
+      "sha256": "d0903e569055629ca905aa958ee759e46b99ccf9329f7434982d40617e4661ba"
+    },
+    {
+      "path": "assets/mining-controls.png",
+      "bytes": 2744,
+      "sha256": "5e65c09d703570b656f2c335861eb94b7882a9cf2b33cba9df016cd8c1369cbb"
+    },
+    {
+      "path": "assets/mining-off-white.png",
+      "bytes": 27120,
+      "sha256": "c5b039412ba31e8755936a8c07b553aa36875644332734b8017538a325f541e4"
+    },
+    {
+      "path": "assets/mining-off.png",
+      "bytes": 26075,
+      "sha256": "a376406a0613ba17b747aa693019a810ab14cd10f5d9718d6903db2523f928d4"
+    },
+    {
+      "path": "assets/mining-on-muted-white.mp4",
+      "bytes": 247522,
+      "sha256": "d12f39bae35156f291187062fcffa9e7ab110e5eb5a414128301c37176ec98d2"
+    },
+    {
+      "path": "assets/mining-on-muted.mp4",
+      "bytes": 246663,
+      "sha256": "f24c783bd3cf568fd11dbe0b27dcb916be04aa19418a3f48c58dd2695470ce27"
+    },
+    {
+      "path": "assets/mining-on-white.gif",
+      "bytes": 98148,
+      "sha256": "7dbc6c79cb1b8bb0842816731fcc907c77a63590bd2e2480dff793ac7e4bbc60"
+    },
+    {
+      "path": "assets/mining-on-white.mp4",
+      "bytes": 310790,
+      "sha256": "1a4cac77b1bc544dcc7fc0a57ce6bbfc8199663aaf577e83796533d135dabe8d"
+    },
+    {
+      "path": "assets/mining-on.gif",
+      "bytes": 98676,
+      "sha256": "36dd5ca351d4646d9711dd51d77f196c1c35c17384e9e09b3fdb741c2e3b20c0"
+    },
+    {
+      "path": "assets/mining-on.mp3",
+      "bytes": 19200,
+      "sha256": "06263bbbbc177f3228ba261973657178fedbdd6d99ea31a3a2f9a061e09926a5"
+    },
+    {
+      "path": "assets/mining-on.mp4",
+      "bytes": 309931,
+      "sha256": "e4f1952d266915abc1eab2ca8a70a41d7aa0a12229eb616006745dddcbc48f6d"
+    },
+    {
+      "path": "assets/mining-prep-white.gif",
+      "bytes": 298298,
+      "sha256": "1ee9d89c701da0cdf9dabf28808f6f8bf566e318c01208068a9fef52c605a916"
+    },
+    {
+      "path": "assets/mining-prep-white.mp4",
+      "bytes": 181178,
+      "sha256": "e76919c72ee58e9a1c9bb9880c930f65ca3f083fadcbb262318d9ef1fedeaf2b"
+    },
+    {
+      "path": "assets/mining-prep.gif",
+      "bytes": 295307,
+      "sha256": "4805d0404e9b01e52401ce9f30792dba731c7997749f091a6e94201903247290"
+    },
+    {
+      "path": "assets/mining-prep.mp4",
+      "bytes": 193365,
+      "sha256": "1daa061387bad535fe3fff5f815f535bd1f7a7649cf6838a5ea57111f6515ebc"
+    },
+    {
+      "path": "assets/network-mined.mp3",
+      "bytes": 36780,
+      "sha256": "59bcbf10c712d1e5e7f801341c2c8305dd58f61dcd927b22847969770b1088d6"
+    },
+    {
+      "path": "assets/network-white.png",
+      "bytes": 360,
+      "sha256": "0dd850540c631a15f23925311233330d33e200a0a8b2dff94432c1aa8a077851"
+    },
+    {
+      "path": "assets/network.png",
+      "bytes": 351,
+      "sha256": "f6780e7911e5b715fd514f30b09834b4718e9da200c6192a3c3f062e0ce45380"
+    },
+    {
+      "path": "assets/next-reward-white.png",
+      "bytes": 666,
+      "sha256": "b1187a5a1ae057f6bb391113a0c4cdebb4aa69600ea8ed7f77ab90c64ad255db"
+    },
+    {
+      "path": "assets/next-reward.png",
+      "bytes": 662,
+      "sha256": "dce5fc846f6cab7fd9d70add36679fca134b172c40b043686c53b71a4b825a47"
+    },
+    {
+      "path": "assets/nft-io-logo-white.png",
+      "bytes": 2708,
+      "sha256": "fa07f7f089b9c5611486e98fa3d2f8730c41252208e2a2329a6710b6955c07fd"
+    },
+    {
+      "path": "assets/nft-io-logo.png",
+      "bytes": 2354,
+      "sha256": "68c845d114acd446fcd03d985f9eb30292c000a955305ed6ea1cbdb9dc786640"
+    },
+    {
+      "path": "assets/offer-white.png",
+      "bytes": 3166,
+      "sha256": "cffa451d95b29214a62855c5442d6d56dc88891e33a458f7f98fb3414766f908"
+    },
+    {
+      "path": "assets/offer.png",
+      "bytes": 3182,
+      "sha256": "e0905b2badc538107e2ee0979b4f1bda1f7e6c02bcb6c96ee2336e49857aae95"
+    },
+    {
+      "path": "assets/offline.png",
+      "bytes": 1847,
+      "sha256": "bc0329dc65acd566e57f1d36584221e3c35d4878481b2e3cb96c5cae3cf0cc29"
+    },
+    {
+      "path": "assets/online.png",
+      "bytes": 2474,
+      "sha256": "d7a5c3fb7aeb6d8b1bcd48626bbfab27952338c95bb3fd773cea4cb8ffe6766d"
+    },
+    {
+      "path": "assets/opening-banner.png",
+      "bytes": 117009,
+      "sha256": "55132946cf734fb567a9cb785c70ad9352a1a3ad9c99470200e273d7b21a9e30"
+    },
+    {
+      "path": "assets/p2p-peers-white.png",
+      "bytes": 2696,
+      "sha256": "34583330e6f624f357c011ec0ece698f455bf6439f081553d00fc546ec98ef29"
+    },
+    {
+      "path": "assets/p2p-peers.png",
+      "bytes": 405,
+      "sha256": "1db3d0f9c95d1ff8cf3ec80342d784837d10a1c2085c3891b65e8f5ee674a47a"
+    },
+    {
+      "path": "assets/paxg-white.png",
+      "bytes": 10052,
+      "sha256": "fbb1b61ebdf7d37f0cf6db5aad7b7b7ffd3e041cdef5ca44470c2c87e96f8897"
+    },
+    {
+      "path": "assets/paxg.png",
+      "bytes": 10052,
+      "sha256": "fbb1b61ebdf7d37f0cf6db5aad7b7b7ffd3e041cdef5ca44470c2c87e96f8897"
+    },
+    {
+      "path": "assets/peers-block-stream-white.png",
+      "bytes": 970,
+      "sha256": "0a7f2d31d4f1a352208b8cf99d70fd6f8901ce1f9117eae7ff0011e897646cb1"
+    },
+    {
+      "path": "assets/peers-block-stream.png",
+      "bytes": 945,
+      "sha256": "3b26ebf2ffd3cae12373f66499b78d22218d948cc70277e19f2957b63a8491e7"
+    },
+    {
+      "path": "assets/peers-other-miners-white.png",
+      "bytes": 636,
+      "sha256": "1eee52163f84acd0854535f0f9317b7ad93fa470ed632d28346b0787723d50e9"
+    },
+    {
+      "path": "assets/peers-other-miners.png",
+      "bytes": 653,
+      "sha256": "d4c9506da260935c57efc111c9ac6629dd90a46c0f0ad1bae8219327b7bc699c"
+    },
+    {
+      "path": "assets/pow-bits-white.png",
+      "bytes": 2629,
+      "sha256": "db0f509b3fc0dbbcba2f102c20c8cc90bf4c4973150324bdf9bc76c7bdf128b7"
+    },
+    {
+      "path": "assets/pow-bits.png",
+      "bytes": 2538,
+      "sha256": "433ddb1ddc230aebf1dc40223da037ba46bbfdf8022a845a86a2d36e290455ca"
+    },
+    {
+      "path": "assets/qns-white.png",
+      "bytes": 2985,
+      "sha256": "bd1e246772a21a9e4499c0e9a2394d4d4c3647d458aa090545ebbb72a5e857a8"
+    },
+    {
+      "path": "assets/qns.png",
+      "bytes": 645,
+      "sha256": "86982418e673f32f21190fe5b72bdf46ea46bf8d90cded95018016fc751cad3d"
+    },
+    {
+      "path": "assets/qr-scan-white.png",
+      "bytes": 819,
+      "sha256": "2389cd8a6031c2ecadfd708399468ba817c3ad02d358e931c28b52fd6eb93826"
+    },
+    {
+      "path": "assets/qr-scan.png",
+      "bytes": 804,
+      "sha256": "f1cd8b807dee16d4d4c47b359a6621e0af78ec455a023c34668f2307e15e0a94"
+    },
+    {
+      "path": "assets/qr-white.png",
+      "bytes": 550,
+      "sha256": "6a6506db527418ce0594b27d8f2b0b5272ec9af322b112af2cafb83adf12bc36"
+    },
+    {
+      "path": "assets/qr.png",
+      "bytes": 545,
+      "sha256": "acc9c0c509110a8076b33017feeb686d9c26ef6ed3aa226ba32ba678c9b97094"
+    },
+    {
+      "path": "assets/qub-explorer-white.png",
+      "bytes": 55136,
+      "sha256": "ace135775407749c03f58031b33a1bd12b0bd96a34d89fadb0546e6a4060274e"
+    },
+    {
+      "path": "assets/qub-explorer.png",
+      "bytes": 55136,
+      "sha256": "ace135775407749c03f58031b33a1bd12b0bd96a34d89fadb0546e6a4060274e"
+    },
+    {
+      "path": "assets/qub.png",
+      "bytes": 4012,
+      "sha256": "acab6da3942dc1979f1bbf38e6598722db2c7dd23bd04ccdef8f49a2bb422d2c"
+    },
+    {
+      "path": "assets/qubit-coin-logo.png",
+      "bytes": 96510,
+      "sha256": "66ac5548fd8b628f8631e94ffd0af9bc389f1d2135fc34bedd01ac81502d8b73"
+    },
+    {
+      "path": "assets/recent-global-blocks-white.png",
+      "bytes": 821,
+      "sha256": "f64bcf9dce3e1bf36042484ded393d0893bde212c4998bffa91c41133a13bd8c"
+    },
+    {
+      "path": "assets/recent-global-blocks.png",
+      "bytes": 796,
+      "sha256": "41a360b226c5da4eacd007e368246db6e8ffde601e1037c598f053e2464a3330"
+    },
+    {
+      "path": "assets/register-qub.png",
+      "bytes": 1478,
+      "sha256": "eabe53aa6c14f81efe54708da66081bb933fd290ca37a2c3b180c58c04929775"
+    },
+    {
+      "path": "assets/sell-white.png",
+      "bytes": 723,
+      "sha256": "957a3c0d18d3745e4dc9ef0bb74db1cb744fdd6d4dc510026c673ecb14b82040"
+    },
+    {
+      "path": "assets/sell.png",
+      "bytes": 692,
+      "sha256": "184f58cf0fab1b2ca67e3753a32f02364d64cbb49cad163b7411e796a75a94b7"
+    },
+    {
+      "path": "assets/send.png",
+      "bytes": 619,
+      "sha256": "81bd8650607d2bc2615cb663e279a5560d9e3f61897a33ec5ddb791f558606a8"
+    },
+    {
+      "path": "assets/settings-white.png",
+      "bytes": 3225,
+      "sha256": "62cd71f9aa16492fd3dec976fe5e52a24e3666a382e56c87077725b4270b8eac"
+    },
+    {
+      "path": "assets/settings.png",
+      "bytes": 862,
+      "sha256": "953ee6a2ca60107ae265916c9c4cced9f0550199f7454a322791e42c504d6cbf"
+    },
+    {
+      "path": "assets/spendable.png",
+      "bytes": 1167,
+      "sha256": "75142ae54f53c2e469365b5a2007346e8df38428dc2ef581ff69f9b635db94de"
+    },
+    {
+      "path": "assets/stablecoins-white.png",
+      "bytes": 4676,
+      "sha256": "a574da788c85c3096b8852ae13c0d67262d16509b6068e65396109af9b95bd67"
+    },
+    {
+      "path": "assets/stablecoins.png",
+      "bytes": 4778,
+      "sha256": "2c0c467bc14eae89c2500a83bc4992a30937dc50da4410a5112711b3d33960c6"
+    },
+    {
+      "path": "assets/start-mining.png",
+      "bytes": 13647,
+      "sha256": "182a97855d4d2488ffdf557bab6f2ec5073330e2e9c60c48d9d7ae61a0985c73"
+    },
+    {
+      "path": "assets/stop-mining.png",
+      "bytes": 14905,
+      "sha256": "192bc02ab4ad2c9ccccee6aa05512e9a94805f711962b07b37aa82a2a90b6098"
+    },
+    {
+      "path": "assets/subscan-logo-white.png",
+      "bytes": 2980,
+      "sha256": "8e432c1fd30f1c1fcf64fc220d1402b30f51daf954b3a30eb5f87f4889331f62"
+    },
+    {
+      "path": "assets/subscan-logo.png",
+      "bytes": 2841,
+      "sha256": "d366812ba1825f2f95a3dc9e61c97960366f169d4fd5da48e26cfa9f462ee5a7"
+    },
+    {
+      "path": "assets/success.png",
+      "bytes": 1314,
+      "sha256": "57118eb86d8ffee7bb100415eac77629791172ef441411e3e11aa20abc913c7d"
+    },
+    {
+      "path": "assets/sync.png",
+      "bytes": 2491,
+      "sha256": "022a9eff4e84f45fb025d8af1790104ec8cd2b54e637dc6c76b6d7c20652d980"
+    },
+    {
+      "path": "assets/target-block-white.png",
+      "bytes": 1054,
+      "sha256": "bc43e1591f052dc0e8c2f4aa207545753fdd1c210a6b7b325a6dabdaee3e8bd0"
+    },
+    {
+      "path": "assets/target-block.png",
+      "bytes": 1019,
+      "sha256": "235b6d94023b38f2129581c8569f079bbf29e8e65a9d96192cf27ce80270b8a6"
+    },
+    {
+      "path": "assets/to-left-white.png",
+      "bytes": 2227,
+      "sha256": "361e50074feac784505922d9363159db5bfa87ea68413005935ba790c14715a9"
+    },
+    {
+      "path": "assets/to-left.png",
+      "bytes": 2303,
+      "sha256": "759ac28923bfb491fbebdccf86edb4cbf6b501fd775367cfdc185319ddd9ef17"
+    },
+    {
+      "path": "assets/to-right-white.png",
+      "bytes": 2210,
+      "sha256": "3858f035f7946274d11462b7e094c3496fd5ff77578d39e7805d94e8e67e1690"
+    },
+    {
+      "path": "assets/to-right.png",
+      "bytes": 2281,
+      "sha256": "072d57c98175000e2e127c601677e122f5d0721b083a6f15eaf8c5ebd2c4ecae"
+    },
+    {
+      "path": "assets/total-hashes-white.png",
+      "bytes": 1071,
+      "sha256": "01c917a63bac4590b06fac310022b586caeb2c30aaaa6a9e05eb4f9ccda3856e"
+    },
+    {
+      "path": "assets/total-hashes.png",
+      "bytes": 1047,
+      "sha256": "a7615652616fa12051f019f00829a1a763481b5a4b9f5ee633760aa67d04925f"
+    },
+    {
+      "path": "assets/total-wallet-white.png",
+      "bytes": 949,
+      "sha256": "3b7b82e01f8d38273831a0b57c6409ab99e3e2d12a27412910507c0d45dfe3ad"
+    },
+    {
+      "path": "assets/total-wallet.png",
+      "bytes": 954,
+      "sha256": "27f1bfa3a22b970108c430713657319f5b453dc32ca19fcd1d05e12bae33d296"
+    },
+    {
+      "path": "assets/updates-available.png",
+      "bytes": 1289,
+      "sha256": "2d2f894cd2607d7f12c0d3966a2ad34d0bf1e4f0c3b68e1e544b9c1fc6d34ac5"
+    },
+    {
+      "path": "assets/usd-white.png",
+      "bytes": 3883,
+      "sha256": "6e4a59158ce232c9c082177287b2d2360bbb5663bb86a122d9ae4f1f0294be24"
+    },
+    {
+      "path": "assets/usd.png",
+      "bytes": 3771,
+      "sha256": "48198bc984133535c8c124b291314ea0b243e81b66ba26971642d0c970398585"
+    },
+    {
+      "path": "assets/usdc-white.png",
+      "bytes": 9662,
+      "sha256": "07b8f89ccb6d26db30a5160877def3992eb90f18ea9b3408be4e18302ecd0e18"
+    },
+    {
+      "path": "assets/usdc.png",
+      "bytes": 9662,
+      "sha256": "07b8f89ccb6d26db30a5160877def3992eb90f18ea9b3408be4e18302ecd0e18"
+    },
+    {
+      "path": "assets/usdj-white.png",
+      "bytes": 7406,
+      "sha256": "c62e263b620025e0b39fd16b0e1d2d27b45cfd7012a3a43f7d8976410ad8d6e6"
+    },
+    {
+      "path": "assets/usdj.png",
+      "bytes": 7406,
+      "sha256": "c62e263b620025e0b39fd16b0e1d2d27b45cfd7012a3a43f7d8976410ad8d6e6"
+    },
+    {
+      "path": "assets/usdt-white.png",
+      "bytes": 7077,
+      "sha256": "8d4ba426cfaaf5f3a19c9a8608268589baa9239669dce4474a7ad70dce1b6bcd"
+    },
+    {
+      "path": "assets/usdt.png",
+      "bytes": 7077,
+      "sha256": "8d4ba426cfaaf5f3a19c9a8608268589baa9239669dce4474a7ad70dce1b6bcd"
+    },
+    {
+      "path": "assets/verified-white.png",
+      "bytes": 4724,
+      "sha256": "632aed21b87c9f30b198fcef116efe6122d7633af2b9ef97d9e0cd61304a3bec"
+    },
+    {
+      "path": "assets/verified.png",
+      "bytes": 4724,
+      "sha256": "632aed21b87c9f30b198fcef116efe6122d7633af2b9ef97d9e0cd61304a3bec"
+    },
+    {
+      "path": "assets/wallet-address-white.png",
+      "bytes": 294,
+      "sha256": "df85e67706d16779c1f359852fc4ccae680c5f008df511189309318665aca286"
+    },
+    {
+      "path": "assets/wallet-address.png",
+      "bytes": 310,
+      "sha256": "470207969a528e24e0f3028a4c299ea3f322f7a04e015389b53c2cf0461a362e"
+    },
+    {
+      "path": "assets/wallet-keys-white.png",
+      "bytes": 826,
+      "sha256": "b1a153eddb46eeed54e2aa415b940e0d949ebce5d54c477c00ca5763e1731d29"
+    },
+    {
+      "path": "assets/wallet-keys.png",
+      "bytes": 810,
+      "sha256": "c1c499e3071b49083d2a8b39ea60f5c11f07a8ce2bda572010d1a54348ae9d94"
+    },
+    {
+      "path": "assets/web-map-white.png",
+      "bytes": 1676,
+      "sha256": "c2747bfa48336f8c27e5309a8c2bed400621533cc0cf6ef1940885261603b4ac"
+    },
+    {
+      "path": "assets/web-map.png",
+      "bytes": 1685,
+      "sha256": "de2d916d20e900dcbb640efa4e8527cf83d3b4e3eab4ee0fb822921a323d0ac0"
+    },
+    {
+      "path": "assets/xauj-white.png",
+      "bytes": 7222,
+      "sha256": "103e1e8871f235e973efd0e8d06f47c90be22be5918ecc25e528dd22528e99d7"
+    },
+    {
+      "path": "assets/xauj.png",
+      "bytes": 7222,
+      "sha256": "103e1e8871f235e973efd0e8d06f47c90be22be5918ecc25e528dd22528e99d7"
+    },
+    {
+      "path": "assets/xaut-white.png",
+      "bytes": 8131,
+      "sha256": "95eaab8b39f30da3ffcfca42a8c54ea7b340504103937edf85600ceb2a05b5d9"
+    },
+    {
+      "path": "assets/xaut.png",
+      "bytes": 8131,
+      "sha256": "95eaab8b39f30da3ffcfca42a8c54ea7b340504103937edf85600ceb2a05b5d9"
+    },
+    {
+      "path": "assets/your-confirmed-mined-block-white.png",
+      "bytes": 6007,
+      "sha256": "44a70cc411d2ee5bba54bbcdac35bd8ed85b4961ba77ac1671a04691bbde6851"
+    },
+    {
+      "path": "assets/your-confirmed-mined-block.png",
+      "bytes": 6414,
+      "sha256": "0d88c329f06301f54fc62243e837397b45fa2d4c57cb39d3fe1587062f63f996"
+    },
+    {
+      "path": "assets/your-pending-mined-block-white.png",
+      "bytes": 919,
+      "sha256": "b265c297e0f005c2bb80bfa41bfc2e44dd03e5dcf9fad8bbbe2e7ec80e7d6c28"
+    },
+    {
+      "path": "assets/your-pending-mined-block.png",
+      "bytes": 917,
+      "sha256": "c6d1c81a3c473220a0a3b274e186908994c388b0a344ba748c707d59016b05d6"
+    }
+  ],
+  "packaging_note": "Runtime asset files copied unchanged; assets/README.md is the candidate package documentation and is not copied from the archive. Source archive file hashes remain listed below.",
+  "packaged_runtime_files": [
+    "assets/address-balances-white.png",
+    "assets/address-balances.png",
+    "assets/auction-white.png",
+    "assets/auction.png",
+    "assets/benchmark-white.png",
+    "assets/benchmark.png",
+    "assets/best-block-white.png",
+    "assets/best-block.png",
+    "assets/block-target-white.png",
+    "assets/block-target.png",
+    "assets/bridge-white.png",
+    "assets/bridge.png",
+    "assets/buy-white.png",
+    "assets/buy.png",
+    "assets/check-now.png",
+    "assets/coinbase-maturity-white.png",
+    "assets/coinbase-maturity.png",
+    "assets/convert-white.png",
+    "assets/convert.png",
+    "assets/cpu-white.png",
+    "assets/cpu-workers-white.png",
+    "assets/cpu-workers.png",
+    "assets/cpu.png",
+    "assets/crypto-white.png",
+    "assets/crypto.png",
+    "assets/csv-export.png",
+    "assets/csv-import.png",
+    "assets/danger-zone.png",
+    "assets/dark-white.png",
+    "assets/dark.png",
+    "assets/data-dir-white.png",
+    "assets/data-dir.png",
+    "assets/delete-local-private-keys.png",
+    "assets/duty-white.png",
+    "assets/duty.png",
+    "assets/enj-white.png",
+    "assets/enj.png",
+    "assets/eth-white.png",
+    "assets/eth.png",
+    "assets/eur-white.png",
+    "assets/eur.png",
+    "assets/eurc-white.png",
+    "assets/eurc.png",
+    "assets/eurj-white.png",
+    "assets/eurj.png",
+    "assets/eurs-white.png",
+    "assets/eurs.png",
+    "assets/failed.png",
+    "assets/flags/de-DE.png",
+    "assets/flags/el-GR.png",
+    "assets/flags/en-US.png",
+    "assets/flags/es-ES.png",
+    "assets/flags/fr-FR.png",
+    "assets/flags/ja-JP.png",
+    "assets/flags/ko-KR.png",
+    "assets/flags/zh-CN.png",
+    "assets/fonts/Ubuntu-BoldItalic.ttf",
+    "assets/full-to-left-white.png",
+    "assets/full-to-left.png",
+    "assets/full-to-right-white.png",
+    "assets/full-to-right.png",
+    "assets/gold-white.png",
+    "assets/gold.png",
+    "assets/gpu-white.png",
+    "assets/gpu.png",
+    "assets/halving-interval-white.png",
+    "assets/halving-interval.png",
+    "assets/hashrate-white.png",
+    "assets/hashrate.png",
+    "assets/height-white.png",
+    "assets/height.png",
+    "assets/i-white.png",
+    "assets/i.png",
+    "assets/immature-white.png",
+    "assets/immature.png",
+    "assets/import-private-key-white.png",
+    "assets/import-private-key.png",
+    "assets/infuse-white.png",
+    "assets/infuse.png",
+    "assets/install-and-restart.png",
+    "assets/jin-coin-logo.png",
+    "assets/jin-token-white.png",
+    "assets/jin-token.png",
+    "assets/jin.png",
+    "assets/json-export.png",
+    "assets/light-white.png",
+    "assets/light.png",
+    "assets/list-asset-white.png",
+    "assets/list-asset.png",
+    "assets/list-white.png",
+    "assets/list.png",
+    "assets/live-chain-data-white.png",
+    "assets/live-chain-data.png",
+    "assets/melt-white.png",
+    "assets/melt.png",
+    "assets/mempool-tx-white.png",
+    "assets/mempool-tx.png",
+    "assets/mined.mp3",
+    "assets/miner-telemetry-white.png",
+    "assets/miner-telemetry.png",
+    "assets/mining-controls-white.png",
+    "assets/mining-controls.png",
+    "assets/mining-off-white.png",
+    "assets/mining-off.png",
+    "assets/mining-on-muted-white.mp4",
+    "assets/mining-on-muted.mp4",
+    "assets/mining-on-white.gif",
+    "assets/mining-on-white.mp4",
+    "assets/mining-on.gif",
+    "assets/mining-on.mp3",
+    "assets/mining-on.mp4",
+    "assets/mining-prep-white.gif",
+    "assets/mining-prep-white.mp4",
+    "assets/mining-prep.gif",
+    "assets/mining-prep.mp4",
+    "assets/network-mined.mp3",
+    "assets/network-white.png",
+    "assets/network.png",
+    "assets/next-reward-white.png",
+    "assets/next-reward.png",
+    "assets/nft-io-logo-white.png",
+    "assets/nft-io-logo.png",
+    "assets/offer-white.png",
+    "assets/offer.png",
+    "assets/offline.png",
+    "assets/online.png",
+    "assets/opening-banner.png",
+    "assets/p2p-peers-white.png",
+    "assets/p2p-peers.png",
+    "assets/paxg-white.png",
+    "assets/paxg.png",
+    "assets/peers-block-stream-white.png",
+    "assets/peers-block-stream.png",
+    "assets/peers-other-miners-white.png",
+    "assets/peers-other-miners.png",
+    "assets/pow-bits-white.png",
+    "assets/pow-bits.png",
+    "assets/qns-white.png",
+    "assets/qns.png",
+    "assets/qr-scan-white.png",
+    "assets/qr-scan.png",
+    "assets/qr-white.png",
+    "assets/qr.png",
+    "assets/qub-explorer-white.png",
+    "assets/qub-explorer.png",
+    "assets/qub.png",
+    "assets/qubit-coin-logo.png",
+    "assets/recent-global-blocks-white.png",
+    "assets/recent-global-blocks.png",
+    "assets/register-qub.png",
+    "assets/sell-white.png",
+    "assets/sell.png",
+    "assets/send.png",
+    "assets/settings-white.png",
+    "assets/settings.png",
+    "assets/spendable.png",
+    "assets/stablecoins-white.png",
+    "assets/stablecoins.png",
+    "assets/start-mining.png",
+    "assets/stop-mining.png",
+    "assets/subscan-logo-white.png",
+    "assets/subscan-logo.png",
+    "assets/success.png",
+    "assets/sync.png",
+    "assets/target-block-white.png",
+    "assets/target-block.png",
+    "assets/to-left-white.png",
+    "assets/to-left.png",
+    "assets/to-right-white.png",
+    "assets/to-right.png",
+    "assets/total-hashes-white.png",
+    "assets/total-hashes.png",
+    "assets/total-wallet-white.png",
+    "assets/total-wallet.png",
+    "assets/updates-available.png",
+    "assets/usd-white.png",
+    "assets/usd.png",
+    "assets/usdc-white.png",
+    "assets/usdc.png",
+    "assets/usdj-white.png",
+    "assets/usdj.png",
+    "assets/usdt-white.png",
+    "assets/usdt.png",
+    "assets/verified-white.png",
+    "assets/verified.png",
+    "assets/wallet-address-white.png",
+    "assets/wallet-address.png",
+    "assets/wallet-keys-white.png",
+    "assets/wallet-keys.png",
+    "assets/web-map-white.png",
+    "assets/web-map.png",
+    "assets/xauj-white.png",
+    "assets/xauj.png",
+    "assets/xaut-white.png",
+    "assets/xaut.png",
+    "assets/your-confirmed-mined-block-white.png",
+    "assets/your-confirmed-mined-block.png",
+    "assets/your-pending-mined-block-white.png",
+    "assets/your-pending-mined-block.png"
+  ]
+}

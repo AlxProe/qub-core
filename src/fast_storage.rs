@@ -1,7 +1,8 @@
 use crate::*;
 use anyhow::{bail, Context, Result};
 use num_bigint::BigUint;
-use serde::{Deserialize, Serialize};
+use serde::de::{DeserializeOwned, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -107,7 +108,7 @@ impl FastStoragePointer {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct FastStorageState {
+struct FastStorageState<U = Vec<PersistedUtxo>, M = Vec<Transaction>> {
     schema_version: u32,
     magic: String,
     network: String,
@@ -120,9 +121,75 @@ struct FastStorageState {
     journal_bytes: u64,
     mempool_digest: Hash256,
     total_work_hex: String,
-    utxos: Vec<PersistedUtxo>,
-    mempool: Vec<Transaction>,
+    utxos: U,
+    mempool: M,
     recent_blocks: Vec<FastRecentBlock>,
+}
+
+/// Metadata readers validate each UTXO's original schema, but do not keep a
+/// second full UTXO snapshot alive just to report a height or read a mempool.
+#[derive(Debug)]
+struct ValidatedUtxoCount(usize);
+
+impl<'de> Deserialize<'de> for ValidatedUtxoCount {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct UtxoVisitor;
+        impl<'de> Visitor<'de> for UtxoVisitor {
+            type Value = ValidatedUtxoCount;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("an array of persisted UTXOs")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> std::result::Result<Self::Value, A::Error> {
+                let mut count = 0usize;
+                while sequence.next_element::<PersistedUtxo>()?.is_some() {
+                    count = count.checked_add(1).ok_or_else(|| serde::de::Error::custom("UTXO count overflow"))?;
+                }
+                Ok(ValidatedUtxoCount(count))
+            }
+        }
+        deserializer.deserialize_seq(UtxoVisitor)
+    }
+}
+
+#[derive(Serialize)]
+struct BorrowedPersistedUtxo<'a> {
+    outpoint: &'a OutPoint,
+    coin: &'a CoinRecord,
+}
+
+// Keep the large state JSON off transient heap buffers. Hashing below the
+// fixed-size I/O buffer hashes chunks rather than one serde byte at a time.
+const HF135_STATE_IO_BUFFER_BYTES: usize = 64 * 1024;
+
+struct HashedIo<T> {
+    inner: T,
+    digest: Sha256,
+    bytes: u64,
+}
+
+impl<T> HashedIo<T> {
+    fn new(inner: T) -> Self { Self { inner, digest: Sha256::new(), bytes: 0 } }
+    fn record(&mut self, bytes: &[u8]) {
+        self.digest.update(bytes);
+        self.bytes += bytes.len() as u64;
+    }
+}
+
+impl<R: Read> Read for HashedIo<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(bytes)?;
+        self.record(&bytes[..read]);
+        Ok(read)
+    }
+}
+
+impl<W: Write> Write for HashedIo<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(bytes)?;
+        self.record(&bytes[..written]);
+        Ok(written)
+    }
+    fn flush(&mut self) -> std::io::Result<()> { self.inner.flush() }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +217,7 @@ pub struct FastStorageStats {
     pub state_bytes: u64,
     pub legacy_chain_bytes: u64,
     pub mempool_tx_count: usize,
+    pub utxo_count: usize,
     pub mempool_digest: String,
     pub process_loads: u64,
     pub process_commits: u64,
@@ -255,6 +323,7 @@ fn mempool_digest(txs: &[Transaction]) -> Hash256 {
     Hash256::double_sha256(&raw)
 }
 
+#[cfg(test)]
 fn sorted_utxos(chain: &ChainState) -> Vec<PersistedUtxo> {
     let mut out = chain
         .utxos
@@ -272,6 +341,18 @@ fn sorted_utxos(chain: &ChainState) -> Vec<PersistedUtxo> {
             a.outpoint.vout.to_string().cmp(&b.outpoint.vout.to_string())
         })
     });
+    out
+}
+
+fn sorted_utxo_refs(chain: &ChainState) -> Vec<BorrowedPersistedUtxo<'_>> {
+    let mut out = chain.utxos.iter().map(|(outpoint, coin)| {
+        BorrowedPersistedUtxo { outpoint, coin }
+    }).collect::<Vec<_>>();
+    // Same canonical order and JSON fields as the owned v1.8.7 state. Only a
+    // pair of references per UTXO is allocated; script bytes stay in the reader.
+    out.sort_by(|a, b| a.outpoint.txid.cmp(&b.outpoint.txid).then_with(|| {
+        a.outpoint.vout.to_string().cmp(&b.outpoint.vout.to_string())
+    }));
     out
 }
 
@@ -307,7 +388,7 @@ fn state_from_chain(
     generation: u64,
     state_revision: u64,
     journal_bytes: u64,
-) -> Result<FastStorageState> {
+) -> Result<FastStorageState<Vec<BorrowedPersistedUtxo<'_>>, &[Transaction]>> {
     let tip = chain.blocks.last().context("chain has no blocks")?;
     Ok(FastStorageState {
         schema_version: HF123_FAST_STORAGE_SCHEMA_VERSION,
@@ -322,17 +403,17 @@ fn state_from_chain(
         journal_bytes,
         mempool_digest: mempool_digest(&chain.mempool),
         total_work_hex: chain.total_work_hex()?,
-        utxos: sorted_utxos(chain),
-        mempool: chain.mempool.as_ref().clone(),
+        utxos: sorted_utxo_refs(chain),
+        mempool: chain.mempool.as_slice(),
         recent_blocks: recent_blocks(chain),
     })
 }
 
-fn pointer_from_state(
+fn pointer_from_state<U, M>(
     blocks_file: String,
     state_file: String,
     state_sha256: String,
-    state: &FastStorageState,
+    state: &FastStorageState<U, M>,
 ) -> FastStoragePointer {
     FastStoragePointer {
         schema_version: state.schema_version,
@@ -430,7 +511,33 @@ fn replace_file_atomic(tmp: &Path, path: &Path, nonce: u64) -> Result<()> {
 }
 
 fn atomic_replace_json<T: Serialize>(path: &Path, value: &T, sync_data: bool) -> Result<u64> {
-    atomic_replace_bytes(path, &serde_json::to_vec(value)?, sync_data)
+    atomic_replace_json_hashed(path, value, sync_data).map(|(bytes, _)| bytes)
+}
+
+fn atomic_replace_json_hashed<T: Serialize>(
+    path: &Path, value: &T, sync_data: bool,
+) -> Result<(u64, String)> {
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("qub-fce");
+    let nonce = now_nanos_u64();
+    let tmp = path.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), nonce));
+    let result = (|| -> Result<(u64, String)> {
+        let file = OpenOptions::new().create_new(true).write(true).open(&tmp)
+            .with_context(|| format!("create {}", tmp.display()))?;
+        let mut writer = BufWriter::with_capacity(HF135_STATE_IO_BUFFER_BYTES, HashedIo::new(file));
+        serde_json::to_writer(&mut writer, value)?;
+        writer.flush()?;
+        let hashed = writer.into_inner().map_err(|err| err.into_error())?;
+        if sync_data { hashed.inner.sync_data()?; }
+        let bytes = hashed.bytes;
+        let digest = hex::encode(hashed.digest.finalize());
+        drop(hashed.inner);
+        replace_file_atomic(&tmp, path, nonce)?;
+        FAST_BYTES_WRITTEN.fetch_add(bytes, Ordering::Relaxed);
+        Ok((bytes, digest))
+    })();
+    if result.is_err() { let _ = fs::remove_file(&tmp); }
+    result
 }
 
 fn safe_child(paths: &NodePaths, name: &str) -> Result<PathBuf> {
@@ -600,10 +707,25 @@ fn read_state(
     settings: &Settings,
     pointer: &FastStoragePointer,
 ) -> Result<(FastStorageState, u64)> {
+    read_state_payload(paths, settings, pointer)
+}
+
+fn read_state_payload<U: DeserializeOwned>(
+    paths: &NodePaths,
+    settings: &Settings,
+    pointer: &FastStoragePointer,
+) -> Result<(FastStorageState<U>, u64)> {
     let path = safe_child(paths, &pointer.state_file)?;
-    let body = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-    FAST_BYTES_READ.fetch_add(body.len() as u64, Ordering::Relaxed);
-    let actual = sha256_hex(&body);
+    let file = File::open(&path).with_context(|| format!("read {}", path.display()))?;
+    let mut reader = BufReader::with_capacity(HF135_STATE_IO_BUFFER_BYTES, HashedIo::new(file));
+    let parsed = serde_json::from_reader::<_, FastStorageState<U>>(&mut reader);
+    // Complete the hash even after a JSON error. This keeps checksum failures
+    // fail-closed and covers every trailing byte from the same opened file.
+    std::io::copy(&mut reader, &mut std::io::sink())?;
+    let hashed = reader.into_inner();
+    let bytes = hashed.bytes;
+    FAST_BYTES_READ.fetch_add(bytes, Ordering::Relaxed);
+    let actual = hex::encode(hashed.digest.finalize());
     if actual != pointer.state_sha256 {
         bail!(
             "Fast Chain Engine state checksum mismatch: expected {}, got {}",
@@ -611,7 +733,7 @@ fn read_state(
             actual
         );
     }
-    let state: FastStorageState = serde_json::from_slice(&body)?;
+    let state = parsed?;
     if state.schema_version != HF123_FAST_STORAGE_SCHEMA_VERSION
         || state.magic != HF123_FAST_STORAGE_MAGIC
         || state.network != settings.network.name
@@ -620,6 +742,7 @@ fn read_state(
         || state.committed_height != pointer.committed_height
         || state.tip_hash != pointer.tip_hash
         || state.tip_header != pointer.tip_header
+        || state.tip_tx_count != pointer.tip_tx_count
         || state.journal_bytes != pointer.journal_bytes
         || state.mempool_digest != pointer.mempool_digest
         || state.total_work_hex != pointer.total_work_hex
@@ -629,18 +752,32 @@ fn read_state(
     if mempool_digest(&state.mempool) != state.mempool_digest {
         bail!("Fast Chain Engine mempool digest mismatch");
     }
-    Ok((state, body.len() as u64))
+    Ok((state, bytes))
 }
 
 fn read_pointer_state_with_recovery(
     paths: &NodePaths,
     settings: &Settings,
 ) -> Result<(FastStoragePointer, FastStorageState, u64, bool)> {
-    let current_result = (|| -> Result<(FastStoragePointer, FastStorageState, u64)> {
+    read_pointer_state_payload_with_recovery(paths, settings)
+}
+
+fn read_pointer_metadata_with_recovery(
+    paths: &NodePaths,
+    settings: &Settings,
+) -> Result<(FastStoragePointer, FastStorageState<ValidatedUtxoCount>, u64, bool)> {
+    read_pointer_state_payload_with_recovery(paths, settings)
+}
+
+fn read_pointer_state_payload_with_recovery<U: DeserializeOwned>(
+    paths: &NodePaths,
+    settings: &Settings,
+) -> Result<(FastStoragePointer, FastStorageState<U>, u64, bool)> {
+    let current_result = (|| -> Result<(FastStoragePointer, FastStorageState<U>, u64)> {
         let mut last_error = None;
         for _ in 0..4 {
             let pointer = read_pointer_path(paths, settings, &paths.fast_pointer_file)?;
-            match read_state(paths, settings, &pointer) {
+            match read_state_payload(paths, settings, &pointer) {
                 Ok((state, bytes)) => return Ok((pointer, state, bytes)),
                 Err(err) => last_error = Some(err),
             }
@@ -664,7 +801,7 @@ fn read_pointer_state_with_recovery(
                     "CURRENT Fast Chain Engine state is unusable ({current_error:#}); PREVIOUS pointer is also unusable"
                 )
             })?;
-            let (state, bytes) = read_state(paths, settings, &pointer).with_context(|| {
+            let (state, bytes) = read_state_payload(paths, settings, &pointer).with_context(|| {
                 format!(
                     "CURRENT Fast Chain Engine state is unusable ({current_error:#}); PREVIOUS state is also unusable"
                 )
@@ -953,20 +1090,18 @@ fn append_journal(
     Ok(bytes)
 }
 
-fn write_state_and_pointer(
+fn write_state_and_pointer<U: Serialize, M: Serialize>(
     paths: &NodePaths,
     previous: Option<&FastStoragePointer>,
     blocks_file: String,
-    state: FastStorageState,
+    state: FastStorageState<U, M>,
 ) -> Result<FastStoragePointer> {
     let state_file = format!(
         "state-{:020}-{:020}.json",
         state.generation, state.state_revision
     );
     let state_path = safe_child(paths, &state_file)?;
-    let state_body = serde_json::to_vec(&state)?;
-    let state_sha = sha256_hex(&state_body);
-    atomic_replace_bytes(&state_path, &state_body, true)?;
+    let (_, state_sha) = atomic_replace_json_hashed(&state_path, &state, true)?;
     let pointer = pointer_from_state(blocks_file, state_file, state_sha, &state);
     if let Some(previous) = previous {
         atomic_replace_json(&paths.fast_previous_pointer_file, previous, true)?;
@@ -1061,7 +1196,7 @@ fn run_post_commit_maintenance(settings: &Settings) -> Result<()> {
     // Capture/serialize status without the storage mutex. status-fast reads
     // CURRENT/state itself, so this compatibility cache is never authoritative.
     let (pointer, _) = read_pointer_with_recovery(&paths, settings)?;
-    if let Err(err) = write_status_from_pointer(&paths, &pointer) {
+    if let Err(err) = write_status_from_pointer(settings, &paths, &pointer) {
         eprintln!("warning: HF130 detached status refresh failed: {err:#}");
     }
     let mut candidates = old_file_candidates(&paths, "state-", ".json", 4)?;
@@ -1231,7 +1366,7 @@ fn commit_chain_with_policy(
     let _lease = acquire_lease(paths)?;
     let current = if paths.fast_storage_exists() {
         let (pointer, _, _, used_previous) =
-            read_pointer_state_with_recovery(paths, settings)?;
+            read_pointer_metadata_with_recovery(paths, settings)?;
         if used_previous {
             eprintln!(
                 "warning: Fast Chain Engine writer recovered the last valid PREVIOUS commit at #{} ({})",
@@ -1310,10 +1445,10 @@ pub(crate) fn commit_chain_verified_equal_work_reanchor(
     )
 }
 
-fn fast_status_from_pointer(
+fn fast_status_from_pointer<U>(
     paths: &NodePaths,
     pointer: &FastStoragePointer,
-    state: &FastStorageState,
+    state: &FastStorageState<U>,
     state_bytes: u64,
 ) -> FastChainStatus {
     let (legacy_bytes, legacy_secs, legacy_nanos) = fs::metadata(&paths.chain_file)
@@ -1345,17 +1480,11 @@ fn fast_status_from_pointer(
     }
 }
 
-fn write_status_from_pointer(paths: &NodePaths, pointer: &FastStoragePointer) -> Result<()> {
+fn write_status_from_pointer(settings: &Settings, paths: &NodePaths, pointer: &FastStoragePointer) -> Result<()> {
     // Status metadata is derived from the immutable committed state. Failure is
     // non-fatal because status-fast can reconstruct it from pointer/state.
-    let settings_network = pointer.network.clone();
-    let state_path = safe_child(paths, &pointer.state_file)?;
-    let body = fs::read(&state_path)?;
-    let state: FastStorageState = serde_json::from_slice(&body)?;
-    if state.network != settings_network {
-        bail!("status state network mismatch");
-    }
-    let status = fast_status_from_pointer(paths, pointer, &state, body.len() as u64);
+    let (state, bytes) = read_state_payload::<ValidatedUtxoCount>(paths, settings, pointer)?;
+    let status = fast_status_from_pointer(paths, pointer, &state, bytes);
     atomic_replace_json(&paths.chain_status_file, &status, true)?;
     Ok(())
 }
@@ -1365,7 +1494,7 @@ pub(crate) fn load_fast_status(
     paths: &NodePaths,
 ) -> Result<(FastChainStatus, FastChainStatusSource)> {
     let (pointer, state, state_bytes, used_previous) =
-        read_pointer_state_with_recovery(paths, settings)?;
+        read_pointer_metadata_with_recovery(paths, settings)?;
     if used_previous {
         eprintln!(
             "warning: status-fast recovered the last valid PREVIOUS Fast Chain Engine commit at #{} ({})",
@@ -1419,7 +1548,7 @@ pub fn load_committed_mempool_with_identity(
     let paths = NodePaths::from_settings(settings);
     paths.ensure_dirs()?;
     if paths.fast_storage_exists() {
-        let (pointer, state, _, _) = read_pointer_state_with_recovery(&paths, settings)?;
+        let (pointer, state, _, _) = read_pointer_metadata_with_recovery(&paths, settings)?;
         return Ok((state.mempool, Some(pointer.identity())));
     }
     let chain = load_committed_chain(settings, false)?;
@@ -1438,7 +1567,7 @@ pub fn fast_storage_identity(settings: &Settings) -> Result<Option<FastStorageId
 pub fn fast_storage_stats(settings: &Settings) -> Result<FastStorageStats> {
     let paths = NodePaths::from_settings(settings);
     let (pointer, state, state_bytes, _) =
-        read_pointer_state_with_recovery(&paths, settings)?;
+        read_pointer_metadata_with_recovery(&paths, settings)?;
     let journal_path = safe_child(&paths, &pointer.blocks_file)?;
     let journal_bytes = fs::metadata(&journal_path)?.len();
     let legacy_chain_bytes = fs::metadata(&paths.chain_file).map(|m| m.len()).unwrap_or(0);
@@ -1457,6 +1586,7 @@ pub fn fast_storage_stats(settings: &Settings) -> Result<FastStorageStats> {
         state_bytes,
         legacy_chain_bytes,
         mempool_tx_count: state.mempool.len(),
+        utxo_count: state.utxos.0,
         mempool_digest: state.mempool_digest.to_string(),
         process_loads: FAST_LOADS.load(Ordering::Relaxed),
         process_commits: FAST_COMMITS.load(Ordering::Relaxed),
@@ -2090,6 +2220,10 @@ pub(crate) fn fast_storage_file_prefix_hash(
 }
 
 #[cfg(test)]
+#[path = "hf135_storage_recovery_tests.rs"]
+mod hf135_storage_recovery_tests;
+
+#[cfg(test)]
 mod hf131_lease_tests {
     use super::*;
 
@@ -2664,10 +2798,11 @@ mod hf134_storage_sort_tests {
             utxos: Arc::new(utxos), mempool: Arc::new(loaded.mempool) };
         assert_eq!(chain.tip_hash().to_string(),
             "a595bf4a5bf46b74daa09480484d6a7b4b636aaa26a10e21d2cccb0400000000");
-        let mut actual = state_from_chain(&chain, 123, 7, 999).unwrap();
+        let actual = state_from_chain(&chain, 123, 7, 999).unwrap();
         let actual_bytes = serde_json::to_vec(&actual).unwrap();
-        actual.utxos = legacy_sorted_utxos(&chain);
-        let legacy_bytes = serde_json::to_vec(&actual).unwrap();
+        let mut legacy: FastStorageState = serde_json::from_slice(&actual_bytes).unwrap();
+        legacy.utxos = legacy_sorted_utxos(&chain);
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
         assert!(actual_bytes == legacy_bytes, "FCE state bytes changed: actual={} legacy={}",
                 sha256_hex(&actual_bytes), sha256_hex(&legacy_bytes));
         let evidence = serde_json::json!({"status": "PASS", "utxo_count": chain.utxos.len(),
@@ -2679,3 +2814,7 @@ mod hf134_storage_sort_tests {
         println!("SORT_COMPATIBILITY {evidence}");
     }
 }
+
+#[cfg(test)]
+#[path = "hf135_storage_memory_tests.rs"]
+mod hf135_storage_memory_tests;

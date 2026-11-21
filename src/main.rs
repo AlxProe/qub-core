@@ -181,7 +181,7 @@ fn status_fast_json(settings: &Settings, include_local_paths: bool) -> Result<se
         let mut value = serde_json::json!({
             "ok": false,
             "mode": "status-fast",
-            "version": "1.8.7",
+            "version": "1.8.8",
             "network": settings.network.name,
             "chain_file_exists": false,
             "fast_storage_exists": false,
@@ -263,7 +263,7 @@ fn status_fast_json(settings: &Settings, include_local_paths: bool) -> Result<se
     let mut value = serde_json::json!({
         "ok": true,
         "mode": "status-fast",
-        "version": "1.8.7",
+        "version": "1.8.8",
         "status_source": source_name,
         "network": status.network,
         "storage_engine": status.storage_engine,
@@ -500,12 +500,20 @@ fn cmd_balance(settings: &Settings) -> Result<()> {
 fn cmd_jin_sale_list(settings: &Settings) -> Result<()> {
     let chain = load_or_init_chain(settings)?;
     let listings = jin_sale_listings(settings, &chain)?;
+    let offered_units = listings.iter().map(|l| l.total_units).sum::<u128>();
+    let remaining_units = listings.iter().map(|l| l.remaining_units).sum::<u128>();
+    let reserved_batches = jin_swap_sale_batch_count(settings)?.saturating_sub(listings.len() as u32);
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
             "active": jin_swap_active(settings, chain.height() + 1),
             "activation_height": jin_swap_activation_height(settings),
             "height": chain.height(),
+            "purchase_height": chain.height().saturating_add(1),
+            "offered_jin": format_jin_amount(offered_units),
+            "remaining_jin": format_jin_amount(remaining_units),
+            "reserved_batches": reserved_batches,
+            "reserved_jin": format_jin_amount(jin_swap_sale_total_units(settings)?.saturating_sub(offered_units)),
             "listings": listings.into_iter().map(|l| serde_json::json!({
                 "listing_id": l.listing_id,
                 "price_qub_per_jin": Amount::from_atoms(l.price_atoms_per_jin).map(|a| a.to_string()).unwrap_or_else(|_| l.price_atoms_per_jin.to_string()),
@@ -1614,6 +1622,7 @@ fn create_local_pool_share(
     pool_id: Hash256,
     miner_key: &WalletKey,
     start_nonce: u64,
+    relay_now: bool,
 ) -> Result<(Hash256, u64)> {
     let registry = pools_registry_from_blocks(settings, &chain.blocks)?;
     if !registry.contains_key(&pool_id) {
@@ -1638,18 +1647,25 @@ fn create_local_pool_share(
         nonce,
     )?;
     let txid = chain.accept_transaction_to_mempool(tx.clone(), settings)?;
-    let _ = hf117_remember_and_relay_cli_tx(settings, chain, &tx, txid, "cli-pool-share")?;
     save_chain(settings, chain)?;
+    if let Err(err) = p2p::remember_validated_mining_snapshot(settings, chain) {
+        eprintln!("validated mining cache refresh deferred: {err:#}");
+    }
+    // Continuous mining must not wait for the optional share broadcast. The
+    // durable mempool and ordinary P2P heartbeat carry it independently.
+    if relay_now {
+        let _ = hf117_remember_and_relay_cli_tx(settings, chain, &tx, txid, "cli-pool-share")?;
+    }
     Ok((txid, nonce))
 }
 
 fn cmd_pool_join(settings: &Settings, pool_id_s: &str, miner_address: Option<&str>) -> Result<()> {
-    hf127_cli_pre_tx_gate(settings)?;
-    let mut chain = load_or_init_chain(settings)?;
+    p2p::mining_safety_check(settings)?;
+    let mut chain = p2p::load_validated_mining_chain(settings)?;
     let wallet = load_or_init_wallet(settings)?;
     let pool_id = Hash256::from_hex(pool_id_s)?;
     let key = wallet_key_for_pool(settings, &wallet, miner_address)?;
-    let (txid, nonce) = create_local_pool_share(settings, &mut chain, pool_id, &key, 0)?;
+    let (txid, nonce) = create_local_pool_share(settings, &mut chain, pool_id, &key, 0, true)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
@@ -1673,7 +1689,7 @@ fn cmd_pool_mine(
     miner_address: Option<&str>,
 ) -> Result<()> {
     let pool_id = Hash256::from_hex(pool_id_s)?;
-    let mut chain = load_or_init_chain(settings)?;
+    let mut chain = p2p::load_validated_mining_chain(settings)?;
     let mut wallet = load_or_init_wallet(settings)?;
     if miner_address.is_none() && wallet.default_key().is_none() {
         let key = wallet.create_key(settings, "pool-miner", chain.height())?;
@@ -1684,16 +1700,16 @@ fn cmd_pool_mine(
     let mut start_nonce = 0u64;
     for _ in 0..blocks {
         p2p::mining_safety_check(settings).with_context(|| "mining safety check failed")?;
-        chain = load_or_init_chain(settings)?;
-        match create_local_pool_share(settings, &mut chain, pool_id, &key, start_nonce) {
+        chain = p2p::load_validated_mining_chain(settings)?;
+        match create_local_pool_share(settings, &mut chain, pool_id, &key, start_nonce, false) {
             Ok((share_txid, nonce)) => {
                 start_nonce = nonce.wrapping_add(1);
                 println!("pool share submitted txid={} nonce={}", share_txid, nonce);
-                chain = load_or_init_chain(settings)?;
+                chain = p2p::load_validated_mining_chain(settings)?;
             }
             Err(err) => eprintln!("pool share warning: {err:#}"),
         }
-        if settings.p2p.enabled {
+        {
             p2p::mining_parent_guard(settings, chain.height(), chain.tip_hash())
                 .with_context(|| "pool mining candidate parent guard failed")?;
         }
@@ -1706,7 +1722,7 @@ fn cmd_pool_mine(
             Ok(block) => {
                 let candidate_parent_hash = block.header.prev_block_hash;
                 let candidate_parent_height = chain.height();
-                if settings.p2p.enabled {
+                {
                     p2p::mining_parent_submit_guard(
                         settings,
                         candidate_parent_height,
@@ -1714,7 +1730,7 @@ fn cmd_pool_mine(
                     )
                     .with_context(|| "pool block submit guard failed")?;
                 }
-                chain = load_or_init_chain(settings)?;
+                chain = p2p::load_validated_mining_chain(settings)?;
                 if chain.height() != candidate_parent_height
                     || chain.tip_hash() != candidate_parent_hash
                 {
@@ -1722,7 +1738,10 @@ fn cmd_pool_mine(
                 }
                 let relay_block = block.clone();
                 let hash = connect_block_persist_atomic(settings, &mut chain, block)?;
-                match p2p::broadcast_block_confirmed(settings, &relay_block) {
+                if let Err(err) = p2p::remember_validated_mining_snapshot(settings, &chain) {
+                    eprintln!("validated mining cache refresh deferred: {err:#}");
+                }
+                match p2p::queue_mined_block_relay(settings, &relay_block, chain.height()) {
                     Ok(report) if report.delivered() => {
                         println!("block_delivery: {}", report.summary());
                     }
@@ -1733,7 +1752,7 @@ fn cmd_pool_mine(
                         );
                     }
                     Err(err) => eprintln!(
-                        "block delivery warning: {err:#}; automatic retry remains active"
+                        "block accepted locally; relay queue warning: {err:#}; inspect block-relay-status"
                     ),
                 }
                 println!(
@@ -1757,11 +1776,12 @@ fn cmd_pool_mine(
             }
         }
     }
+    p2p::wait_for_block_relay_on_exit();
     Ok(())
 }
 
 fn cmd_mine(settings: &Settings, blocks: u32, address: Option<&str>) -> Result<()> {
-    let mut chain = load_or_init_chain(settings)?;
+    let mut chain = p2p::load_validated_mining_chain(settings)?;
     let mut wallet = load_or_init_wallet(settings)?;
     let miner = match address {
         Some(s) => Address::parse_with_prefix(s, &settings.network.address_prefix)?,
@@ -1779,8 +1799,8 @@ fn cmd_mine(settings: &Settings, blocks: u32, address: Option<&str>) -> Result<(
     };
     for _ in 0..blocks {
         p2p::mining_safety_check(settings).with_context(|| "mining safety check failed")?;
-        chain = load_or_init_chain(settings)?;
-        if settings.p2p.enabled {
+        chain = p2p::load_validated_mining_chain(settings)?;
+        {
             p2p::mining_parent_guard(settings, chain.height(), chain.tip_hash())
                 .with_context(|| "mining candidate parent guard failed")?;
         }
@@ -1792,7 +1812,7 @@ fn cmd_mine(settings: &Settings, blocks: u32, address: Option<&str>) -> Result<(
         )?;
         let candidate_parent_hash = block.header.prev_block_hash;
         let candidate_parent_height = chain.height();
-        if settings.p2p.enabled {
+        {
             p2p::mining_parent_submit_guard(
                 settings,
                 candidate_parent_height,
@@ -1800,13 +1820,16 @@ fn cmd_mine(settings: &Settings, blocks: u32, address: Option<&str>) -> Result<(
             )
             .with_context(|| "block submit guard failed")?;
         }
-        chain = load_or_init_chain(settings)?;
+        chain = p2p::load_validated_mining_chain(settings)?;
         if chain.height() != candidate_parent_height || chain.tip_hash() != candidate_parent_hash {
             bail!("block became stale before submit: local tip is #{} {}, candidate parent was #{} {}", chain.height(), chain.tip_hash(), candidate_parent_height, candidate_parent_hash);
         }
         let relay_block = block.clone();
         let hash = connect_block_persist_atomic(settings, &mut chain, block)?;
-        match p2p::broadcast_block_confirmed(settings, &relay_block) {
+        if let Err(err) = p2p::remember_validated_mining_snapshot(settings, &chain) {
+            eprintln!("validated mining cache refresh deferred: {err:#}");
+        }
+        match p2p::queue_mined_block_relay(settings, &relay_block, chain.height()) {
             Ok(report) if report.delivered() => {
                 println!("block_delivery: {}", report.summary());
             }
@@ -1817,11 +1840,12 @@ fn cmd_mine(settings: &Settings, blocks: u32, address: Option<&str>) -> Result<(
                 );
             }
             Err(err) => eprintln!(
-                "block delivery warning: {err:#}; automatic retry remains active"
+                "block accepted locally; relay queue warning: {err:#}; inspect block-relay-status"
             ),
         }
         println!("mined height={} hash={}", chain.height(), hash);
     }
+    p2p::wait_for_block_relay_on_exit();
     Ok(())
 }
 fn cmd_sync(settings: &Settings) -> Result<()> {
@@ -2906,7 +2930,7 @@ fn explorer_route(
     if path.is_empty() || path == "/" || path == "/api" || path == "/api/v1" {
         return Ok(serde_json::json!({
             "service": "Qubit Coin Explorer API",
-            "version": "1.8.7",
+            "version": "1.8.8",
             "network": settings.network.name,
             "endpoints": [
                 "/api/v1/status-fast",
@@ -3754,5 +3778,5 @@ fn take_flag(args: &mut Vec<String>, flag: &str) -> Option<String> {
     }
 }
 fn help(config: &str) {
-    println!("QUB Core v1.8.7\nUsage: qubd --config {config} <command>\nCommands: init, info, status-fast, storage-stats, export-chain-json [path], validate, node, sync, peers, peers-raw, preflight, wallet-new, wallet-address, wallet-list, balance, mempool, relay-mempool, block-relay-status, relay-pending-block, tx-delivery-status [txid], relay-pending-txs, send <address> <amount> [fee], send-jin <address> <amount_jin> [fee] [JIN|QUB], send-multi <QUB|JIN> <addr:amount,...> [fee] [JIN|QUB], blast-create <total_qub> <per_claim_qub> <max_claims> [private_code] [fee], blast-claim <QUBBLAST1|txid|vout|code> [claimant-address], convert-jin-token <matrix-address> <amount_jin> [fee] [JIN|QUB], jin-balance [address], jin-sale-list, buy-jin <listing-id> <amount_jin> [fee], qub-jin-infusion, infuse-jin-qub <amount_jin> [fee], melt-qub-jin <amount_qub> [fee] [min_jin], mine [blocks] [address], pool-list, pool-info <pool-id>, pool-create <name> [commission_bps] [capacity_slots] [manager-address] [fee], pool-top-up <pool-id> <extra_capacity_slots> [fee], pool-set-commission <pool-id> <new_commission_bps> [fee], pool-rename <pool-id> <new-name> [fee], pool-join <pool-id> [miner-address], pool-mine <pool-id> [blocks] [miner-address], qns-resolve <name.qub>, qns-price <name.qub>, qns-list [address], qns-register <name.qub> [target-address] [fee], explorer-api [bind], rpc-api [bind]");
+    println!("QUB Core v1.8.8\nUsage: qubd --config {config} <command>\nCommands: init, info, status-fast, storage-stats, export-chain-json [path], validate, node, sync, peers, peers-raw, preflight, wallet-new, wallet-address, wallet-list, balance, mempool, relay-mempool, block-relay-status, relay-pending-block, tx-delivery-status [txid], relay-pending-txs, send <address> <amount> [fee], send-jin <address> <amount_jin> [fee] [JIN|QUB], send-multi <QUB|JIN> <addr:amount,...> [fee] [JIN|QUB], blast-create <total_qub> <per_claim_qub> <max_claims> [private_code] [fee], blast-claim <QUBBLAST1|txid|vout|code> [claimant-address], convert-jin-token <matrix-address> <amount_jin> [fee] [JIN|QUB], jin-balance [address], jin-sale-list, buy-jin <listing-id> <amount_jin> [fee], qub-jin-infusion, infuse-jin-qub <amount_jin> [fee], melt-qub-jin <amount_qub> [fee] [min_jin], mine [blocks] [address], pool-list, pool-info <pool-id>, pool-create <name> [commission_bps] [capacity_slots] [manager-address] [fee], pool-top-up <pool-id> <extra_capacity_slots> [fee], pool-set-commission <pool-id> <new_commission_bps> [fee], pool-rename <pool-id> <new-name> [fee], pool-join <pool-id> [miner-address], pool-mine <pool-id> [blocks] [miner-address], qns-resolve <name.qub>, qns-price <name.qub>, qns-list [address], qns-register <name.qub> [target-address] [fee], explorer-api [bind], rpc-api [bind]");
 }

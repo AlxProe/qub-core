@@ -24,6 +24,17 @@ mod gpu_miner;
 #[cfg(target_os = "windows")]
 #[path = "qub_core/updater.rs"]
 mod hf134_updater;
+
+#[cfg(any(target_os = "windows", test))]
+#[path = "../gui_audio.rs"]
+mod gui_audio;
+#[cfg(target_os = "windows")]
+#[path = "../gui_audio_windows.rs"]
+mod gui_audio_windows;
+
+#[cfg(test)]
+#[path = "../hf135_sale_ui_tests.rs"]
+mod hf135_sale_ui_tests;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
@@ -31,20 +42,9 @@ use std::process::{Command, Stdio};
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-#[cfg(target_os = "windows")]
-#[link(name = "winmm")]
-unsafe extern "system" {
-    fn mciSendStringW(
-        command: *const u16,
-        return_string: *mut u16,
-        return_length: u32,
-        callback: *mut std::ffi::c_void,
-    ) -> u32;
-}
-
 const APP_TITLE: &str = "Qubit Coin Core";
 const APP_TITLE_TESTNET: &str = "Qubit Coin Core Testnet";
-const APP_VERSION: &str = "v1.8.7";
+const APP_VERSION: &str = "v1.8.8";
 const BUILD_CONFIG: &str = env!("QUB_BUILD_CONFIG");
 const LOGO_PATH: &str = "assets/qubit-coin-logo.png";
 const OPENING_BANNER_PATH: &str = "assets/opening-banner.png";
@@ -546,11 +546,13 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         app_title(),
         options,
         Box::new(|cc| Ok(Box::new(QubCoreApp::new(cc)))),
-    )
+    );
+    shutdown_core_audio();
+    result
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -2046,9 +2048,46 @@ struct JinSaleUiListing {
 }
 
 #[derive(Debug, Clone)]
+struct JinSaleUiSnapshot {
+    chain_height: u32,
+    active: bool,
+    activation_height: u32,
+    offered_units: u128,
+    reserved_units: u128,
+    reserved_batches: u32,
+    listings: Vec<JinSaleUiListing>,
+}
+
+fn jin_sale_buy_form_check(
+    sale: Option<&JinSaleUiSnapshot>,
+    listing_id: u32,
+    amount: &str,
+    extra_fee: &str,
+) -> std::result::Result<(), String> {
+    let sale = sale.ok_or_else(|| "Load current sale availability before buying.".to_string())?;
+    if !sale.active {
+        return Err(format!("The public sale opens at block #{}.", sale.activation_height));
+    }
+    let listing = sale.listings.iter().find(|l| l.listing_id == listing_id)
+        .ok_or_else(|| "Select an available sale batch.".to_string())?;
+    if listing.remaining_units == 0 { return Err("This batch is sold out. Select another batch.".to_string()); }
+    let units = parse_jin_amount(amount.trim()).map_err(|_| "Enter a valid whole JIN amount.".to_string())?;
+    if units == 0 || units % JIN_UNITS_PER_COIN != 0 {
+        return Err("Enter a positive whole JIN amount.".to_string());
+    }
+    if units > HF106_MAX_STANDARD_JIN_SALE_BUY_UNITS {
+        return Err("You can buy up to 50,000 JIN per transaction.".to_string());
+    }
+    if units > listing.remaining_units { return Err("The amount exceeds this batch's remaining JIN.".to_string()); }
+    Amount::from_str(extra_fee.trim()).map_err(|_| "Enter a valid extra QUB fee.".to_string())?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
 struct BuyJinDialog {
     open: bool,
-    listings: Vec<JinSaleUiListing>,
+    sale: Option<JinSaleUiSnapshot>,
+    last_refresh_key: Option<(String, u32, String)>,
     page: usize,
     selected_listing: u32,
     amount_jin: String,
@@ -2066,7 +2105,8 @@ impl Default for BuyJinDialog {
     fn default() -> Self {
         Self {
             open: false,
-            listings: Vec::new(),
+            sale: None,
+            last_refresh_key: None,
             page: 0,
             selected_listing: 0,
             amount_jin: "100".to_string(),
@@ -2084,7 +2124,10 @@ impl Default for BuyJinDialog {
 
 #[derive(Debug)]
 enum BuyJinEvent {
-    Listings(std::result::Result<Vec<JinSaleUiListing>, String>),
+    Listings {
+        config_path: String,
+        result: std::result::Result<JinSaleUiSnapshot, String>,
+    },
     Created { txid: String, relayed_to_peers: usize, local_mempooltx: usize },
     Failed(String),
 }
@@ -3088,7 +3131,7 @@ Personal record: {}", format_hps(current), format_hps(peak)));
 
         // HF131: peer-display heights are discovery hints, never authority to
         // stop a mining controller. Its canonical safety/template/watch/submit
-        // guards own that decision, with fresh height/hash evidence. In
+        // guards own that decision using the locally validated chain. In
         // particular, a stale or falsely advertised high tip must not strand
         // a Pool intent in an official-seed-only restart loop.
 
@@ -3433,7 +3476,8 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                     self.buy_jin_dialog.message = format!("JIN purchase confirmed in block #{} with {} confirmation(s). Balance updates after sync.", height, confirmations);
                     self.last_success = Some(format!("JIN purchase confirmed in block #{}.", height));
                     self.buy_jin_dialog.loading = false;
-                    self.buy_jin_dialog.listings.clear();
+                    self.buy_jin_dialog.sale = None;
+                    self.buy_jin_dialog.last_refresh_key = None;
                     self.start_background_snapshot_refresh();
                 }
                 TxUiStatus::PendingMempool => {
@@ -4224,7 +4268,7 @@ Personal record: {}", format_hps(current), format_hps(peak)));
             cancellation_requested: false,
             exit_reason: None,
         });
-        self.status_line = "Starting solo miner in background: running QUB Core bounded green-light catch-up, then preparing the first candidate...".to_string();
+        self.status_line = "Starting solo miner in background: validating the local parent, then preparing the first candidate...".to_string();
         self.last_success = None;
         self.last_error = None;
     }
@@ -4244,9 +4288,9 @@ Personal record: {}", format_hps(current), format_hps(peak)));
 
         let peers = p2p::known_peer_addrs(&settings).unwrap_or_default();
         if peers.is_empty() {
-            self.status_line = "Mining queued: discovering peers. The background guard will sync before hashing.".to_string();
+            self.status_line = "Preparing the locally validated mining parent. Peer discovery runs independently.".to_string();
         } else {
-            self.status_line = format!("Mining queued: {} peer candidate(s). Running fork-safety sync in background...", peers.len());
+            self.status_line = format!("Preparing the locally validated mining parent; {} peer candidate(s) available for background synchronization.", peers.len());
         }
         Ok(())
     }
@@ -5168,30 +5212,51 @@ Personal record: {}", format_hps(current), format_hps(peak)));
 
     fn open_buy_jin_dialog(&mut self, ctx: &egui::Context) {
         self.buy_jin_dialog.open = true;
-        self.buy_jin_dialog.message.clear();
+        if !matches!(self.buy_jin_dialog.status, SendDialogStatus::Pending | SendDialogStatus::Confirmed) {
+            self.buy_jin_dialog.message.clear();
+        }
         if self.buy_jin_dialog.fee.trim().is_empty() || self.buy_jin_dialog.fee.trim() == "0" {
             self.buy_jin_dialog.fee = default_fee_for_config(&self.prefs.config_path).unwrap_or_else(|| "0.00001".to_string());
         }
-        self.request_buy_jin_listings(ctx, false);
+        self.request_buy_jin_listings(ctx, true);
     }
 
     fn request_buy_jin_listings(&mut self, ctx: &egui::Context, force: bool) {
-        if self.buy_jin_dialog.loading && !force { return; }
-        if !force && !self.buy_jin_dialog.listings.is_empty() { return; }
+        // Never replace the purchase receiver or start overlapping index reads.
+        if self.buy_jin_rx.is_some() || self.buy_jin_dialog.status == SendDialogStatus::Sending { return; }
+        let refresh_key = (self.prefs.config_path.clone(), self.snapshot.height, self.snapshot.best_hash.clone());
+        if !force && self.buy_jin_dialog.last_refresh_key.as_ref() == Some(&refresh_key) { return; }
+        self.buy_jin_dialog.last_refresh_key = Some(refresh_key);
+        self.buy_jin_dialog.sale = None;
+        self.buy_jin_dialog.preview_key.clear();
         let config_path = self.prefs.config_path.clone();
         let repaint = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.buy_jin_rx = Some(rx);
         self.buy_jin_dialog.loading = true;
-        self.buy_jin_dialog.message = "Loading JIN public sale listings in background...".to_string();
+        if !matches!(self.buy_jin_dialog.status, SendDialogStatus::Pending | SendDialogStatus::Confirmed) {
+            self.buy_jin_dialog.message = "Loading JIN public sale listings in background...".to_string();
+        }
         thread::spawn(move || {
             let result = jin_sale_listings_for_gui(&config_path).map_err(|err| format!("{err:#}"));
-            let _ = tx.send(BuyJinEvent::Listings(result));
+            let _ = tx.send(BuyJinEvent::Listings { config_path, result });
             repaint.request_repaint();
         });
     }
 
     fn start_buy_jin_purchase(&mut self) {
+        if self.buy_jin_dialog.loading || self.buy_jin_rx.is_some()
+            || self.buy_jin_dialog.status == SendDialogStatus::Sending { return; }
+        if let Err(message) = jin_sale_buy_form_check(
+            self.buy_jin_dialog.sale.as_ref(),
+            self.buy_jin_dialog.selected_listing,
+            &self.buy_jin_dialog.amount_jin,
+            &self.buy_jin_dialog.fee,
+        ) {
+            self.buy_jin_dialog.status = SendDialogStatus::Failed;
+            self.buy_jin_dialog.message = message;
+            return;
+        }
         if self.snapshot.wallet_keys == 0 {
             self.buy_jin_dialog.status = SendDialogStatus::Failed;
             self.buy_jin_dialog.message = "No local wallet key is available. Create/import a local wallet first, then retry.".to_string();
@@ -5222,18 +5287,33 @@ Personal record: {}", format_hps(current), format_hps(peak)));
     fn poll_buy_jin_dialog(&mut self, ctx: &egui::Context) {
         let polled = self.buy_jin_rx.as_ref().map(|rx| rx.try_recv());
         match polled {
-            Some(Ok(BuyJinEvent::Listings(result))) => {
+            Some(Ok(BuyJinEvent::Listings { config_path, result })) => {
                 self.buy_jin_rx = None;
                 self.buy_jin_dialog.loading = false;
+                if config_path != self.prefs.config_path {
+                    self.buy_jin_dialog.sale = None;
+                    self.buy_jin_dialog.last_refresh_key = None;
+                    return;
+                }
                 match result {
-                    Ok(listings) => {
-                        self.buy_jin_dialog.listings = listings;
-                        if let Some(first) = self.buy_jin_dialog.listings.iter().find(|l| l.remaining_units > 0) {
-                            self.buy_jin_dialog.selected_listing = first.listing_id;
+                    Ok(sale) => {
+                        if !sale.listings.iter().any(|l| l.listing_id == self.buy_jin_dialog.selected_listing && l.remaining_units > 0) {
+                            self.buy_jin_dialog.selected_listing = sale.listings.iter()
+                                .find(|l| l.remaining_units > 0)
+                                .or_else(|| sale.listings.first())
+                                .map(|l| l.listing_id)
+                                .unwrap_or(u32::MAX);
                         }
-                        self.buy_jin_dialog.message = format!("Loaded {} JIN public sale listing(s).", self.buy_jin_dialog.listings.len());
+                        self.buy_jin_dialog.page = self.buy_jin_dialog.page.min(sale.listings.len().saturating_sub(1) / 12);
+                        if !matches!(self.buy_jin_dialog.status, SendDialogStatus::Pending | SendDialogStatus::Confirmed) {
+                            self.buy_jin_dialog.message = format!("Sale availability checked at local block #{}.", sale.chain_height);
+                        }
+                        self.buy_jin_dialog.sale = Some(sale);
                     }
-                    Err(err) => self.buy_jin_dialog.message = format!("Could not load JIN sale listings: {err}"),
+                    Err(err) => {
+                        self.buy_jin_dialog.sale = None;
+                        self.buy_jin_dialog.message = format!("Could not load JIN sale listings: {err}. Refresh to retry.");
+                    }
                 }
             }
             Some(Ok(BuyJinEvent::Created { txid, relayed_to_peers, local_mempooltx })) => {
@@ -6569,6 +6649,9 @@ Personal record: {}", format_hps(current), format_hps(peak)));
 
     fn ui_buy_jin_window(&mut self, ctx: &egui::Context) {
         if !self.buy_jin_dialog.open { return; }
+        // Refresh on every observed local tip/config change, including reorgs.
+        // The request remembers its key, so an error does not create a retry loop.
+        self.request_buy_jin_listings(ctx, false);
         let mut open = self.buy_jin_dialog.open;
         let mut want_close = false;
         egui::Window::new("Buy JIN")
@@ -6583,12 +6666,16 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                     ui.label(egui::RichText::new("JIN Public Protocol Sale").size(22.0).strong());
                     self.ui_explorer_route_button(ui, "assets", "Open JIN asset view in QUB Explorer");
                     self.ui_explorer_route_button(ui, "activity", "Open JIN activity in QUB Explorer");
-                    if ui.button("Refresh listings").clicked() { self.request_buy_jin_listings(ctx, true); }
+                    if ui.add_enabled(self.buy_jin_rx.is_none(), egui::Button::new("Refresh listings")).clicked() {
+                        self.request_buy_jin_listings(ctx, true);
+                    }
                 });
-                ui.small("85,000,000 JIN Coin public sale from the JIN protocol reserve. Payments are in QUB only. Each purchase pays a deterministic 0.1% protocol fee split 50/50: 0.05% as miner fee and 0.05% to the JIN protocol address.");
+                ui.small("Payments are in QUB only. Each purchase pays a deterministic 0.1% protocol fee split 50/50: 0.05% as miner fee and 0.05% to the JIN protocol address.");
                 ui.small("JIN Token bridge conversion is disabled until the Enjin Matrixchain bridge is live. Do not manually send funds to bridge addresses.");
                 ui.separator();
-                if self.buy_jin_dialog.loading { ui.small("Loading sale listings in the background..."); }
+                if self.buy_jin_dialog.loading {
+                    ui.horizontal(|ui| { ui.spinner(); ui.label("Checking sale availability..."); });
+                }
                 if !self.buy_jin_dialog.message.is_empty() {
                     ui.label(&self.buy_jin_dialog.message);
                     if !self.buy_jin_dialog.txid.trim().is_empty() {
@@ -6598,14 +6685,24 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                         });
                     }
                 }
-                let listings = self.buy_jin_dialog.listings.clone();
+                let Some(sale) = self.buy_jin_dialog.sale.clone() else {
+                    if !self.buy_jin_dialog.loading {
+                        ui.small("Current sale availability is not loaded. Refresh listings to retry.");
+                    }
+                    return;
+                };
+                ui.small(format!("Public sale allocation: {} JIN across {} batches.", format_jin_amount(sale.offered_units), sale.listings.len()));
+                if sale.reserved_batches > 0 {
+                    ui.small(format!("{} batches ({} JIN) are reserved for the QUB infusion bootstrap and are excluded from this sale.", sale.reserved_batches, format_jin_amount(sale.reserved_units)));
+                }
+                if !sale.active { ui.label(format!("The public sale opens at block #{}.", sale.activation_height)); }
+                let listings = sale.listings.clone();
                 if listings.is_empty() {
-                    ui.add_space(8.0);
-                    ui.small("No local listing index loaded yet. Click Refresh listings.");
+                    ui.label("No public sale batches are available at this chain height.");
                     return;
                 }
-
                 let total_remaining: u128 = listings.iter().map(|l| l.remaining_units).sum();
+                if total_remaining == 0 { ui.label("All public sale batches are sold out."); }
                 ui.horizontal_wrapped(|ui| {
                     ui.label(egui::RichText::new(format!("{} listing(s)", listings.len())).strong());
                     ui.separator();
@@ -6623,7 +6720,7 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(200.0), chart_height), egui::Sense::hover());
                 let painter = ui.painter_at(rect);
                 painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, egui::Color32::from_gray(70)), egui::StrokeKind::Inside);
-                let visible = listings.iter().take(85).collect::<Vec<_>>();
+                let visible = listings.iter().collect::<Vec<_>>();
                 let bar_w = (rect.width() / visible.len().max(1) as f32).max(2.0);
                 for (idx, listing) in visible.iter().enumerate() {
                     let frac = (listing.remaining_units as f64 / max_remaining as f64).clamp(0.0, 1.0) as f32;
@@ -6635,6 +6732,12 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                     );
                     let color = if listing.listing_id == self.buy_jin_dialog.selected_listing { egui::Color32::from_rgb(0, 170, 255) } else { egui::Color32::from_rgb(46, 130, 190) };
                     painter.rect_filled(r, 1.0, color);
+                    let hit_rect = egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2((x0 + bar_w).min(rect.right()), rect.bottom()));
+                    let response = ui.interact(hit_rect, ui.id().with(("jin-sale-bar", listing.listing_id)), egui::Sense::click());
+                    if response.clicked() && listing.remaining_units > 0 && self.buy_jin_dialog.status != SendDialogStatus::Sending {
+                        self.buy_jin_dialog.selected_listing = listing.listing_id;
+                    }
+                    response.on_hover_text(format!("Batch #{}\n{} QUB / JIN\nRemaining: {} JIN", listing.listing_id + 1, listing.price_qub_per_jin, listing.remaining_jin));
                 }
 
                 ui.add_space(8.0);
@@ -6657,13 +6760,15 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                                 let selected = listing.listing_id == self.buy_jin_dialog.selected_listing;
                                 egui::Frame::group(ui.style()).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                                     ui.horizontal_wrapped(|ui| {
-                                        if ui.selectable_label(selected, format!("Batch #{}", listing.listing_id + 1)).clicked() {
+                                        if ui.selectable_label(selected, format!("Batch #{}", listing.listing_id + 1)).clicked()
+                                            && self.buy_jin_dialog.status != SendDialogStatus::Sending {
                                             self.buy_jin_dialog.selected_listing = listing.listing_id;
                                         }
                                         ui.label(format!("{} QUB/JIN", listing.price_qub_per_jin));
                                     });
                                     ui.small(format!("Remaining {} / total {}", listing.remaining_jin, listing.total_jin));
                                     ui.small(format!("Sold {}", listing.sold_jin));
+                                    if listing.remaining_units == 0 { ui.small("Sold out"); }
                                 });
                                 ui.add_space(4.0);
                             }
@@ -6677,8 +6782,9 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                             ui.small(format!("Remaining: {}", listing.remaining_jin));
                         }
                         ui.add_space(6.0);
-                        ui.horizontal(|ui| { ui.label("Amount JIN"); ui.text_edit_singleline(&mut self.buy_jin_dialog.amount_jin); });
-                        ui.horizontal(|ui| { ui.label("Extra QUB fee"); ui.text_edit_singleline(&mut self.buy_jin_dialog.fee); });
+                        let editable = self.buy_jin_dialog.status != SendDialogStatus::Sending;
+                        ui.horizontal(|ui| { ui.label("Amount JIN"); ui.add_enabled(editable, egui::TextEdit::singleline(&mut self.buy_jin_dialog.amount_jin)); });
+                        ui.horizontal(|ui| { ui.label("Extra QUB fee"); ui.add_enabled(editable, egui::TextEdit::singleline(&mut self.buy_jin_dialog.fee)); });
                         if let Some(listing) = listings.iter().find(|l| l.listing_id == self.buy_jin_dialog.selected_listing) {
                             let preview_key = format!("{}|{}|{}", listing.listing_id, self.buy_jin_dialog.amount_jin.trim(), self.prefs.config_path);
                             if preview_key != self.buy_jin_dialog.preview_key {
@@ -6701,7 +6807,12 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                             for line in &self.buy_jin_dialog.preview_lines { ui.small(line); }
                         }
                         ui.add_space(8.0);
-                        let can_buy = self.snapshot.wallet_keys > 0 && self.buy_jin_dialog.status != SendDialogStatus::Sending;
+                        let form_check = jin_sale_buy_form_check(Some(&sale), self.buy_jin_dialog.selected_listing,
+                            &self.buy_jin_dialog.amount_jin, &self.buy_jin_dialog.fee);
+                        if let Err(message) = &form_check { ui.small(message); }
+                        let can_buy = self.snapshot.wallet_keys > 0 && !self.buy_jin_dialog.loading
+                            && self.buy_jin_rx.is_none() && self.buy_jin_dialog.status != SendDialogStatus::Sending
+                            && form_check.is_ok();
                         if ui.add_enabled(can_buy, egui::Button::new(egui::RichText::new("Buy JIN").strong().color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(0, 150, 220))).clicked() {
                             self.start_buy_jin_purchase();
                         }
@@ -12017,18 +12128,29 @@ fn validate_send_form(config_path: &str, recipient: &str, amount: &str, fee: &st
 }
 
 
-fn jin_sale_listings_for_gui(config_path: &str) -> Result<Vec<JinSaleUiListing>> {
+fn jin_sale_listings_for_gui(config_path: &str) -> Result<JinSaleUiSnapshot> {
     let settings = load_gui_settings(config_path)?;
     let chain = load_or_init_chain(&settings)?;
     let listings = jin_sale_listings(&settings, &chain)?;
-    Ok(listings.into_iter().map(|l| JinSaleUiListing {
-        listing_id: l.listing_id,
-        price_qub_per_jin: Amount::from_atoms(l.price_atoms_per_jin).map(|a| a.to_string()).unwrap_or_else(|_| l.price_atoms_per_jin.to_string()),
-        total_jin: format_jin_amount(l.total_units),
-        sold_jin: format_jin_amount(l.sold_units),
-        remaining_jin: format_jin_amount(l.remaining_units),
-        remaining_units: l.remaining_units,
-    }).collect())
+    let offered_units = listings.iter().map(|l| l.total_units).sum::<u128>();
+    let reserved_units = jin_swap_sale_total_units(&settings)?.saturating_sub(offered_units);
+    let reserved_batches = jin_swap_sale_batch_count(&settings)?.saturating_sub(listings.len() as u32);
+    Ok(JinSaleUiSnapshot {
+        chain_height: chain.height(),
+        active: jin_swap_active(&settings, chain.height().saturating_add(1)),
+        activation_height: jin_swap_activation_height(&settings),
+        offered_units,
+        reserved_units,
+        reserved_batches,
+        listings: listings.into_iter().map(|l| JinSaleUiListing {
+            listing_id: l.listing_id,
+            price_qub_per_jin: Amount::from_atoms(l.price_atoms_per_jin).map(|a| a.to_string()).unwrap_or_else(|_| l.price_atoms_per_jin.to_string()),
+            total_jin: format_jin_amount(l.total_units),
+            sold_jin: format_jin_amount(l.sold_units),
+            remaining_jin: format_jin_amount(l.remaining_units),
+            remaining_units: l.remaining_units,
+        }).collect(),
+    })
 }
 
 fn jin_swap_sale_price_atoms_for_ui(config_path: &str, listing_id: u32, amount_units: u128) -> Result<u64> {
@@ -12715,7 +12837,7 @@ fn find_gui_pool_share_nonce(
 
 fn create_gui_local_pool_share(
     settings: &Settings, chain: &mut ChainState, pool_id: Hash256,
-    miner_key: &WalletKey, parent: (u32, Hash256), nonce: u64, stop: &AtomicBool,
+    miner_key: &WalletKey, parent: (u32, Hash256), nonce: u64, stop: &AtomicBool, relay_now: bool,
 ) -> Result<(Hash256, u64, usize)> {
     // Search never persists the stale capture it started with. Re-admit against
     // the latest canonical state using unchanged share validation rules.
@@ -12732,13 +12854,13 @@ fn create_gui_local_pool_share(
     save_chain(settings, chain)?;
     // Once durable admission starts, finish it. Stop suppresses optional relay;
     // the next normal pending-transaction relay can deliver the valid share.
-    let relayed = if stop.load(Ordering::Relaxed) { 0 } else { hf117_relay_exact_wallet_tx(settings, &tx, &txid) };
+    let relayed = if !relay_now || stop.load(Ordering::Relaxed) { 0 } else { hf117_relay_exact_wallet_tx(settings, &tx, &txid) };
     Ok((txid, nonce, relayed))
 }
 
 fn execute_gui_pool_join(config_path: &str, pool_id: &str, miner_address: &str) -> Result<PoolGuiEvent> {
     let settings = load_gui_settings(config_path)?;
-    hf127_pre_tx_canonical_gate(&settings, 30_000)?;
+    p2p::mining_safety_check(&settings)?;
     let mut chain = load_or_init_chain(&settings)?;
     let wallet = load_or_init_wallet(&settings)?;
     let pool_id_h = Hash256::from_hex(pool_id.trim())?;
@@ -12759,7 +12881,7 @@ fn execute_gui_pool_join(config_path: &str, pool_id: &str, miner_address: &str) 
             PoolShareSearch::ParentChanged => anyhow::bail!("Canonical parent changed during pool join. Retry, or start pool mining for automatic preparation."),
         }
     };
-    let (txid, nonce, relayed) = create_gui_local_pool_share(&settings, &mut chain, pool_id_h, &key, parent, nonce, &stop)?;
+    let (txid, nonce, relayed) = create_gui_local_pool_share(&settings, &mut chain, pool_id_h, &key, parent, nonce, &stop, true)?;
     Ok(PoolGuiEvent::Created {
         action: "join".to_string(),
         txid: txid.to_string(),
@@ -13111,14 +13233,14 @@ fn run_pool_miner_inner(
         hf131_mining_payout_syntax(&settings, pinned_address.as_deref().unwrap_or(&miner_address))?;
         settings.mining.enabled = true;
         settings.mining.miner_address = miner_address.clone();
-        if settings.p2p.enabled {
+        {
             match p2p::mining_safety_check(&settings) {
                 Ok(report) if report.peers_contacted > 0 => {
                     let _ = events.send(MinerEvent::Status(format!("Pool mining safety OK: peers={} adopted={} connected={} height=#{}", report.peers_contacted, report.chains_adopted, report.blocks_connected, report.height)));
                 }
                 Ok(_) => {}
                 Err(err) => {
-                    let _ = events.send(MinerEvent::Status(format!("Pool mining is waiting for canonical tip coordination before hashing: {err:#}. Retrying...")));
+                    let _ = events.send(MinerEvent::Status(format!("Pool mining is waiting for a valid local mining parent: {err:#}. Retrying...")));
                     for _ in 0..20 {
                         if stop.load(Ordering::Relaxed) { break; }
                         thread::sleep(Duration::from_millis(100));
@@ -13135,14 +13257,14 @@ fn run_pool_miner_inner(
         )?;
         let key = hf131_pool_mining_key(&settings, &wallet, &payout.to_string())?;
         settings.mining.miner_address = payout.to_string();
-        if settings.p2p.enabled {
+        {
             match p2p::mining_parent_guard(&settings, chain.height(), chain.tip_hash()) {
                 Ok(report) if report.peers_contacted > 0 => {
                     let _ = events.send(MinerEvent::Status(format!("Pool template guard OK: peers={} height=#{}", report.peers_contacted, report.height)));
                 }
                 Ok(_) => {}
                 Err(err) => {
-                    let _ = events.send(MinerEvent::Status(format!("Pool miner is refreshing the latest candidate from the official tip: {err:#}. Retrying...")));
+                    let _ = events.send(MinerEvent::Status(format!("Pool miner is refreshing the latest locally validated candidate: {err:#}. Retrying...")));
                     for _ in 0..30 {
                         if stop.load(Ordering::Relaxed) { break; }
                         thread::sleep(Duration::from_millis(100));
@@ -13213,7 +13335,7 @@ fn run_pool_miner_inner(
                 }
             };
             if stop.load(Ordering::Relaxed) { return Ok(()); }
-            match create_gui_local_pool_share(&settings, &mut chain, pool_id, &key, share_parent, nonce, &stop) {
+            match create_gui_local_pool_share(&settings, &mut chain, pool_id, &key, share_parent, nonce, &stop, false) {
                 Ok((share_txid, nonce, _relayed)) => {
                     last_share_parent = Some(share_parent);
                     let _ = events.send(MinerEvent::Status(format!(
@@ -13382,9 +13504,9 @@ fn run_pool_miner_inner(
                 }
                 last_template_check = Instant::now();
             }
-            if settings.p2p.enabled && last_network_check.elapsed() >= Duration::from_secs(5) {
+            if last_network_check.elapsed() >= Duration::from_secs(5) {
                 if let Some(reason) = p2p::hf113_live_tip_pause_reason(&settings, chain.height(), chain.tip_hash(), 520) {
-                    let _ = events.send(MinerEvent::Status(format!("Pool candidate paused immediately by HF117 canonical watcher: {reason}. Rebuilding after catch-up.")));
+                    let _ = events.send(MinerEvent::Status(format!("Pool candidate paused by local parent validation: {reason}. Rebuilding from the active validated chain.")));
                     round_stop.store(true, Ordering::Relaxed);
                     break;
                 }
@@ -13430,9 +13552,9 @@ fn run_pool_miner_inner(
         if let Some(block) = found_block {
             let candidate_parent_hash = block.header.prev_block_hash;
             let candidate_parent_height = target_height.saturating_sub(1);
-            if settings.p2p.enabled {
+            {
                 if let Err(err) = p2p::mining_parent_submit_guard(&settings, candidate_parent_height, candidate_parent_hash) {
-                    let _ = events.send(MinerEvent::Status(format!("Pool block discarded before submit by the HF117 fast canonical submit guard: {err:#}")));
+                    let _ = events.send(MinerEvent::Status(format!("Pool block discarded before submit by the local parent submit guard: {err:#}")));
                     continue;
                 }
             }
@@ -13448,7 +13570,7 @@ fn run_pool_miner_inner(
             let hash = connect_block_persist_atomic(&settings, &mut active, block)?;
             let height = active.height();
             if settings.p2p.enabled {
-                match p2p::broadcast_block_confirmed(&settings, &relay_block) {
+                match p2p::queue_mined_block_relay(&settings, &relay_block, height) {
                     Ok(report) if report.delivered() => {
                         let _ = events.send(MinerEvent::Status(format!(
                             "Pool block delivery acknowledged: {}",
@@ -13463,7 +13585,7 @@ fn run_pool_miner_inner(
                     }
                     Err(err) => {
                         let _ = events.send(MinerEvent::Status(format!(
-                            "Pool block delivery warning: {err:#}; automatic retry remains active"
+                            "Pool block accepted locally; relay queue warning: {err:#}; inspect block-relay-status"
                         )));
                     }
                 }
@@ -13510,14 +13632,14 @@ fn run_miner_inner(
         hf131_mining_payout_syntax(&settings, pinned_address.as_deref().unwrap_or(&payout))?;
         settings.mining.enabled = true;
         settings.mining.miner_address = payout.clone();
-        if settings.p2p.enabled {
+        {
             match p2p::mining_safety_check(&settings) {
                 Ok(report) if report.peers_contacted > 0 => {
                     let _ = events.send(MinerEvent::Status(format!("Mining safety OK: peers={} adopted={} connected={} height=#{}", report.peers_contacted, report.chains_adopted, report.blocks_connected, report.height)));
                 }
                 Ok(_) => {}
                 Err(err) => {
-                    let _ = events.send(MinerEvent::Status(format!("Mining is waiting for canonical tip coordination before hashing: {err:#}. Retrying...")));
+                    let _ = events.send(MinerEvent::Status(format!("Mining is waiting for a valid local mining parent: {err:#}. Retrying...")));
                     for _ in 0..20 {
                         if stop.load(Ordering::Relaxed) { break; }
                         thread::sleep(Duration::from_millis(100));
@@ -13527,7 +13649,7 @@ fn run_miner_inner(
             }
         }
         let base_chain = load_or_init_chain(&settings)?;
-        if settings.p2p.enabled {
+        {
             match p2p::mining_parent_guard(&settings, base_chain.height(), base_chain.tip_hash()) {
                 Ok(report) if report.peers_contacted > 0 => {
                     let _ = events.send(MinerEvent::Status(format!("Template guard OK: peers={} height=#{}", report.peers_contacted, report.height)));
@@ -13684,9 +13806,9 @@ fn run_miner_inner(
                 }
                 last_template_check = Instant::now();
             }
-            if settings.p2p.enabled && last_network_check.elapsed() >= Duration::from_secs(5) {
+            if last_network_check.elapsed() >= Duration::from_secs(5) {
                 if let Some(reason) = p2p::hf113_live_tip_pause_reason(&settings, base_chain.height(), base_chain.tip_hash(), 520) {
-                    let _ = events.send(MinerEvent::Status(format!("Mining candidate paused immediately by HF117 canonical watcher: {reason}. Rebuilding after catch-up.")));
+                    let _ = events.send(MinerEvent::Status(format!("Mining candidate paused by local parent validation: {reason}. Rebuilding from the active validated chain.")));
                     round_stop.store(true, Ordering::Relaxed);
                     break;
                 }
@@ -13732,9 +13854,9 @@ fn run_miner_inner(
         if let Some(block) = found_block {
             let candidate_parent_hash = block.header.prev_block_hash;
             let candidate_parent_height = target_height.saturating_sub(1);
-            if settings.p2p.enabled {
+            {
                 if let Err(err) = p2p::mining_parent_submit_guard(&settings, candidate_parent_height, candidate_parent_hash) {
-                    let _ = events.send(MinerEvent::Status(format!("Block discarded before submit by the HF117 fast canonical submit guard: {err:#}")));
+                    let _ = events.send(MinerEvent::Status(format!("Block discarded before submit by the local parent submit guard: {err:#}")));
                     continue;
                 }
             }
@@ -13752,7 +13874,7 @@ fn run_miner_inner(
             let hash = connect_block_persist_atomic(&settings, &mut chain, block)?;
             let height = chain.height();
             if settings.p2p.enabled {
-                match p2p::broadcast_block_confirmed(&settings, &relay_block) {
+                match p2p::queue_mined_block_relay(&settings, &relay_block, height) {
                     Ok(report) if report.delivered() => {
                         let _ = events.send(MinerEvent::Status(format!(
                             "Block delivery acknowledged: {}",
@@ -13767,7 +13889,7 @@ fn run_miner_inner(
                     }
                     Err(err) => {
                         let _ = events.send(MinerEvent::Status(format!(
-                            "Block delivery warning: {err:#}; automatic retry remains active"
+                            "Block accepted locally; relay queue warning: {err:#}; inspect block-relay-status"
                         )));
                     }
                 }
@@ -14954,77 +15076,43 @@ fn set_windows_autostart(_enabled: bool) -> Result<()> {
 }
 
 #[cfg(target_os = "windows")]
-static MINED_SOUND_READY: OnceLock<bool> = OnceLock::new();
-#[cfg(target_os = "windows")]
-static NETWORK_MINED_SOUND_READY: OnceLock<bool> = OnceLock::new();
-#[cfg(target_os = "windows")]
-static MINING_LOOP_SOUND_READY: OnceLock<bool> = OnceLock::new();
-
+static CORE_AUDIO: OnceLock<Option<gui_audio::AudioService>> = OnceLock::new();
 
 #[cfg(target_os = "windows")]
 fn preload_core_audio() {
-    thread::spawn(|| {
-        let _ = preload_mp3_alias(MINED_SOUND_PATH, "qub_mined", &MINED_SOUND_READY);
-        let _ = preload_mp3_alias(NETWORK_MINED_SOUND_PATH, "qub_network_mined", &NETWORK_MINED_SOUND_READY);
-        let _ = preload_mp3_alias(MINING_ON_SOUND_PATH, "qub_mining_loop", &MINING_LOOP_SOUND_READY);
+    CORE_AUDIO.get_or_init(|| {
+        let paths = [MINED_SOUND_PATH, NETWORK_MINED_SOUND_PATH, MINING_ON_SOUND_PATH].map(|path| {
+            let resolved = resolve_app_read_path(path);
+            if resolved.is_file() { resolved.to_str().map(str::to_owned) } else { None }
+        });
+        gui_audio::AudioService::start(move || {
+            gui_audio::MciAudio::new(gui_audio_windows::WindowsMci, paths)
+        }).ok()
     });
 }
 
 #[cfg(target_os = "windows")]
-fn preload_mp3_alias(path: &str, alias: &str, ready: &'static OnceLock<bool>) -> Result<()> {
-    if ready.get().is_none() {
-        let resolved = resolve_app_read_path(path);
-        if !resolved.exists() { anyhow::bail!("missing {path}"); }
-        let _ = mci_command(&format!("close {alias}"));
-        mci_command(&format!("open \"{}\" type mpegvideo alias {alias}", resolved.display()))?;
-        let _ = ready.set(true);
+fn shutdown_core_audio() {
+    if let Some(Some(audio)) = CORE_AUDIO.get() {
+        audio.shutdown(Duration::from_secs(2));
     }
-    Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn request_core_sound(sound: gui_audio::Sound) {
+    if let Some(Some(audio)) = CORE_AUDIO.get() { audio.play(sound); }
+}
+
+#[cfg(target_os = "windows")]
+fn play_block_sound() { request_core_sound(gui_audio::Sound::Mined); }
+#[cfg(target_os = "windows")]
+fn play_network_mined_sound() { request_core_sound(gui_audio::Sound::NetworkMined); }
+#[cfg(target_os = "windows")]
+fn play_mining_loop_tick_sound() { request_core_sound(gui_audio::Sound::MiningLoop); }
 #[cfg(not(target_os = "windows"))]
 fn preload_core_audio() {}
-
-#[cfg(target_os = "windows")]
-fn play_block_sound() {
-    thread::spawn(|| { let _ = play_mp3_cached(MINED_SOUND_PATH, "qub_mined", &MINED_SOUND_READY); });
-}
-
-#[cfg(target_os = "windows")]
-fn play_network_mined_sound() {
-    thread::spawn(|| { let _ = play_mp3_cached(NETWORK_MINED_SOUND_PATH, "qub_network_mined", &NETWORK_MINED_SOUND_READY); });
-}
-
-#[cfg(target_os = "windows")]
-fn play_mining_loop_tick_sound() {
-    thread::spawn(|| { let _ = play_mp3_cached(MINING_ON_SOUND_PATH, "qub_mining_loop", &MINING_LOOP_SOUND_READY); });
-}
-
-#[cfg(target_os = "windows")]
-fn play_mp3_cached(path: &str, alias: &str, ready: &'static OnceLock<bool>) -> Result<()> {
-    preload_mp3_alias(path, alias, ready)?;
-    let _ = mci_command(&format!("stop {alias}"));
-    let _ = mci_command(&format!("seek {alias} to start"));
-    match mci_command(&format!("play {alias} from 0")) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // One recovery attempt if Windows MCI closed the alias behind our back.
-            let resolved = resolve_app_read_path(path);
-            let _ = mci_command(&format!("close {alias}"));
-            mci_command(&format!("open \"{}\" type mpegvideo alias {alias}", resolved.display()))?;
-            mci_command(&format!("play {alias} from 0"))
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn mci_command(command: &str) -> Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide = std::ffi::OsStr::new(command).encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let code = unsafe { mciSendStringW(wide.as_ptr(), std::ptr::null_mut(), 0, std::ptr::null_mut()) };
-    if code == 0 { Ok(()) } else { anyhow::bail!("mciSendStringW failed with code {code}") }
-}
-
+#[cfg(not(target_os = "windows"))]
+fn shutdown_core_audio() {}
 #[cfg(not(target_os = "windows"))]
 fn play_block_sound() {}
 #[cfg(not(target_os = "windows"))]

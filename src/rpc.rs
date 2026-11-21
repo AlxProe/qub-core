@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const RPC_VERSION: &str = "1.8.7";
+const RPC_VERSION: &str = "1.8.8";
 const RPC_MIN_TOKEN_BYTES: usize = 24;
 const RPC_MAX_TOKEN_FILE_BYTES: u64 = 4096;
 const RPC_MAX_MINING_STATS_WINDOW: usize = 4096;
@@ -245,23 +245,37 @@ impl RpcServerState {
         let Ok(mut windows) = self.rate_windows.lock() else {
             return false;
         };
-        if windows.len() > 4096 {
-            windows.retain(|_, entry| entry.start.elapsed() < Duration::from_secs(120));
-        }
-        let entry = windows.entry(ip).or_insert_with(|| RateWindow {
-            start: Instant::now(),
-            count: 0,
-        });
-        if entry.start.elapsed() >= Duration::from_secs(60) {
-            entry.start = Instant::now();
-            entry.count = 0;
-        }
-        if entry.count >= self.settings.rpc.max_requests_per_minute {
+        hf135_rate_window_allowed(&mut windows, ip, self.settings.rpc.max_requests_per_minute)
+    }
+}
+
+const HF135_RPC_MAX_RATE_WINDOWS: usize = 4096;
+
+fn hf135_rate_window_allowed(
+    windows: &mut HashMap<IpAddr, RateWindow>, ip: IpAddr, max_requests: u32,
+) -> bool {
+    if windows.len() >= HF135_RPC_MAX_RATE_WINDOWS {
+        windows.retain(|_, entry| entry.start.elapsed() < Duration::from_secs(120));
+        // A broad allowed IPv6 prefix can contain arbitrarily many sources.
+        // Refuse a new source at capacity, never evict an active rate window:
+        // eviction would let source rotation reset an existing client's limit.
+        if windows.len() >= HF135_RPC_MAX_RATE_WINDOWS && !windows.contains_key(&ip) {
             return false;
         }
-        entry.count = entry.count.saturating_add(1);
-        true
     }
+    let entry = windows.entry(ip).or_insert_with(|| RateWindow {
+        start: Instant::now(),
+        count: 0,
+    });
+    if entry.start.elapsed() >= Duration::from_secs(60) {
+        entry.start = Instant::now();
+        entry.count = 0;
+    }
+    if entry.count >= max_requests {
+        return false;
+    }
+    entry.count = entry.count.saturating_add(1);
+    true
 }
 
 struct ActiveConnectionGuard {
@@ -1006,6 +1020,9 @@ fn create_templates(
     count: usize,
     include_full: bool,
 ) -> Result<Vec<Value>> {
+    if !matches!(&state.backend, RpcBackend::Embedded(_)) {
+        bail!("mining templates require a validated embedded node: run `qubd node` with rpc.enabled=true");
+    }
     let address_text = query
         .get("address")
         .map(String::as_str)
@@ -1022,6 +1039,9 @@ fn create_templates(
     }
 
     state.backend.with_chain_read(&state.settings, |chain| {
+        crate::p2p::hf135_validate_mining_parent(
+            &state.settings, chain, chain.height(), chain.tip_hash(),
+        )?;
         let (
             mode,
             payout_label,
@@ -1223,14 +1243,6 @@ fn submit_block(state: &Arc<RpcServerState>, body: &[u8]) -> Result<(u16, Value)
             json!({"error":"insufficient_pow","hash":block_hash.to_string()}),
         ));
     }
-    if let Some(reason) = crate::p2p::hf113_live_tip_pause_reason(
-        &state.settings,
-        job.height.saturating_sub(1),
-        job.parent_hash,
-        1200,
-    ) {
-        return Ok((409, json!({"error":"canonical_tip_guard","detail":reason})));
-    }
 
     let accepted = state.backend.with_chain_write(&state.settings, |chain| {
         if chain.tip_hash() == block_hash {
@@ -1243,6 +1255,11 @@ fn submit_block(state: &Arc<RpcServerState>, body: &[u8]) -> Result<(u16, Value)
                 chain.tip_hash()
             );
         }
+        // The embedded owner is already locked here. Validate directly;
+        // re-entering a loader would deadlock or observe a different parent.
+        crate::p2p::hf135_validate_mining_parent(
+            &state.settings, chain, job.height.saturating_sub(1), job.parent_hash,
+        )?;
         if block.header.version != expected_block_version(&state.settings, job.height) {
             bail!("job block version is no longer valid");
         }
@@ -1259,7 +1276,7 @@ fn submit_block(state: &Arc<RpcServerState>, body: &[u8]) -> Result<(u16, Value)
     };
     let (relay_report, relay_error) = if accepted {
         block_relay_outcome(
-            crate::p2p::broadcast_block_confirmed(&state.settings, &block),
+            crate::p2p::queue_mined_block_relay(&state.settings, &block, job.height),
             block_hash,
             job.height,
         )
@@ -1835,3 +1852,7 @@ mod tests {
         assert!(cache.jobs.len() <= 4);
     }
 }
+
+#[cfg(test)]
+#[path = "hf135_rpc_metadata_tests.rs"]
+mod hf135_rpc_metadata_tests;

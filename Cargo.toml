@@ -1,16 +1,17 @@
 [package]
 name = "qubd"
-version = "1.8.7"
+version = "1.8.8"
 edition = "2021"
 license = "MIT"
 authors = ["QUB Core"]
-description = "Qubit Coin v1.8.7 HF134 updater handoff and stale-branch synchronization; preserves HF133 at 100000"
+description = "Qubit Coin v1.8.8 HF135 local mining, storage/replay efficiency and JIN sale availability; preserves HF133 at 100000"
 readme = "README.md"
 
 [features]
 default = []
 pooled-mining-placeholder = []
 jin-native-coin-placeholder = []
+hf135-evidence = []
 
 [dependencies]
 anyhow = "1.0"

@@ -1,5 +1,5 @@
-# Runtime assets intentionally excluded
+# Verified runtime assets
 
-This is a no-assets QUB Core source package. Copy the known-good runtime `assets/` directory from the currently deployed QUB Core source tree before producing the Windows distribution.
+The private HF135 review package includes the unchanged public runtime assets from the official v1.8.7-hf134 portable Windows release. The archive and every copied asset are pinned in `HF135-RUNTIME-ASSET-PROVENANCE.json`; the source manifest covers the actual packaged files.
 
-Do not place wallet files, private keys, chain data, installers, build outputs or user-specific files in this directory.
+Do not replace these with generated or newly downloaded images. Runtime files are distributed with the review package; the source Git repository may continue to omit binary assets. Never place wallets, private keys, chain data or user-specific files here.
