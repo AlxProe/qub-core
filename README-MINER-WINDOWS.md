@@ -1,92 +1,32 @@
-# Qubit Coin Core v1.0.3 — Windows miner guide
+# QUB Core — Windows guide
 
-QUB Core is the normal Windows app for miners and users.
+Open `QUB-Core.exe` to use the desktop app. These instructions describe the Windows mainnet v1.8.9 distribution.
 
-## Normal user entry point
+## Existing installations
 
-Open:
+Install an accepted release over the existing installation. Keep your wallet backup and matching passphrase. Do not uninstall, delete data, move wallet files, or change installation directories merely to change the displayed product name. An existing physical folder may retain its former name for compatibility. The QUB ticker/logo and on-chain addresses do not change.
 
-```text
-QUB-Core.exe
-```
+## Mainnet and mining
 
-Do not start from command files unless you are operating a seed node or debugging.
+The installed build fixes its network channel. Peer discovery uses the configured official seed domains and peer exchange; users do not need to type seed IPs.
 
-## First run
+Choose Solo or Pool in the mining controls. Pool mining requires a local wallet key to sign share proofs. For encrypted native wallets, the Wallet security panel offers a mining-only unlock; transaction access remains locked. Solo mining can pay an external address. Unlock the appropriate wallet for transactions or wallet changes, and use Lock both wallets when finished.
 
-The setup wizard asks only for the network profile: Regtest-LAN rehearsal, Testnet, or Mainnet. Peer discovery is automatic. Normal users do not enter bootnodes, seed IPs, or advertise addresses.
+Start mining when app opens and post-update restart mining are distinct preferences. Review your own choices before enabling either. CPU/GPU usage and sound controls are available in the app.
 
-After setup, create a local mining address or paste an external payout address. If you paste only an address, QUB Core can mine without storing a private key.
+## Wallet protection
 
-## Assets
+QUB and Ethereum wallets use separate encrypted files. Encrypt each wallet you use through Wallet security, and retain the generated encrypted backup with its matching passphrase stored separately. Older backups still require the password used when they were created. There is no password-reset recovery service. Existing plaintext backups are not erased by encrypting the active wallet. Do not reopen an encrypted wallet using an older Core version.
 
-Place these beside the app under `assets\`:
+Full unlock has a ten-minute access limit. Mining-only access lasts until locking or closing Core. Encryption protects files at rest; an already infected computer is outside that protection.
 
-```text
-qubit-coin-logo.png
-jin-coin-logo.png
-mined.mp3
-network-mined.mp3
-mining-on.mp3
-mining-off.png
-mining-off-white.png
-mining-prep.gif
-mining-prep-white.gif
-mining-on.gif
-mining-on-white.gif
-fonts\Ubuntu-BoldItalic.ttf   optional
-```
+## Assets and links
 
-`mined.mp3` plays when this machine mines a block. `network-mined.mp3` plays when another miner finds a block. `mining-on.mp3` plays once every 4 seconds while hashing so it can sync with the 4-second `mining-on.gif` loop. All sound toggles default to ON for fresh settings.
+The installer supplies the official QUB logo, UI icons, animations and sounds. The existing logo filename and domain links remain compatible. The loading title is drawn as QUB Core instead of loading the former name from an image.
 
-## Privacy in the GUI
+Official downloads: https://download.qubit-coin.io/
+Explorer: https://explorer.qubit-coin.io/
 
-The GUI does not show peer IP addresses by default. It shows the public payout address announced by a peer. If a peer has not announced a payout address, it shows `Guest`.
+## Operators
 
-Advanced operators can inspect raw peer data through:
-
-```powershell
-.\tools\qubd-cli.cmd peers-raw
-```
-
-## Health checks
-
-From the installed/bundle folder:
-
-```powershell
-.\tools\qubd-cli.cmd sync
-.\tools\qubd-cli.cmd validate
-.\tools\qubd-cli.cmd info
-.\tools\qubd-cli.cmd peers
-```
-
-The default `peers` command redacts IP addresses.
-
-## VCRUNTIME140.dll
-
-Official hotfix8 release builds use static CRT linking. Build with:
-
-```powershell
-cargo clean
-powershell -ExecutionPolicy Bypass -File .\scripts\build-windows-release.ps1 -Config regtest-lan
-```
-
-Copy the resulting `dist\QUB-Core-v1.0.3-windows-x64-regtest-lan\` folder to test machines. Do not copy old `target\release` binaries.
-
-## Advanced tools
-
-Advanced tools live in:
-
-```text
-tools\
-```
-
-Use them for seed nodes, sync checks, validation, and raw diagnostics. Normal miners should open only `QUB-Core.exe`.
-
-## Automatic discovery update
-
-Normal users should not edit bootnodes or IP addresses. Open `QUB-Core.exe`, choose a profile in the first-run wizard, create/paste a payout address, and start mining.
-
-For `regtest-lan`, QUB Core uses automatic LAN discovery. Allow TCP `19444` and UDP `19445` through Windows Firewall.
-
-For public testnet/mainnet, QUB Core uses `seed.qubit-coin.io` DNS seed shipped in the release config. Users do not enter the developer's IP address.
+Advanced tools remain under `tools/`. Do not run multiple writer processes against the same chain data. Old regtest, cleanup, deployment and publishing commands in historical documents are not current release instructions.

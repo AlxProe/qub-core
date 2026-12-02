@@ -19,6 +19,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod elapsed_timer;
 pub use elapsed_timer::ElapsedTimer;
 mod coinbase_utxos;
+pub mod wallet_vault;
+pub mod windows_signing;
+pub mod wallet_security;
+pub use wallet_security::*;
 
 // Explicitly opt-in offline evidence tooling; absent from normal binaries.
 #[cfg(feature = "hf135-evidence")]
@@ -441,7 +445,8 @@ pub fn generate_secret_key() -> SecretKey {
     SecretKey::new(&mut rng)
 }
 pub fn secret_key_from_hex(s: &str) -> Result<SecretKey> {
-    let b = hex::decode(s.trim())?;
+    if s.trim().is_empty() { bail!("Wallet is locked. Open Wallet security and unlock for transactions."); }
+    let b = zeroize::Zeroizing::new(hex::decode(s.trim())?);
     if b.len() != 32 {
         bail!("secret key must be 32 bytes");
     }
@@ -4657,14 +4662,24 @@ pub struct WalletFile {
     pub network: String,
     pub keys: Vec<WalletKey>,
     pub default_index: Option<usize>,
+    #[serde(skip)]
+    pub loaded_digest: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct WalletKey {
     pub address: String,
     pub public_key_hex: String,
     pub secret_key_hex: String,
     pub label: String,
     pub created_height: u32,
+}
+impl std::fmt::Debug for WalletKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WalletKey").field("address", &self.address).field("secret_key_hex", &"[REDACTED]").finish()
+    }
+}
+impl Drop for WalletKey {
+    fn drop(&mut self) { use zeroize::Zeroize; self.secret_key_hex.zeroize(); }
 }
 impl WalletFile {
     pub fn new(network: &str) -> Self {
@@ -4673,6 +4688,7 @@ impl WalletFile {
             network: network.to_string(),
             keys: Vec::new(),
             default_index: None,
+            loaded_digest: None,
         }
     }
     pub fn ensure_network(&self, settings: &Settings) -> Result<()> {
@@ -4687,7 +4703,12 @@ impl WalletFile {
         label: impl Into<String>,
         height: u32,
     ) -> Result<WalletKey> {
-        ensure_plaintext_wallet_allowed(settings)?;
+        if self.loaded_digest.is_none() {
+            #[cfg(not(test))]
+            bail!("Encrypt the wallet before adding private keys (Wallet security or wallet-encrypt).");
+            #[cfg(test)]
+            ensure_plaintext_wallet_allowed(settings)?;
+        }
         let secret = generate_secret_key();
         let public = public_key_from_secret(&secret);
         let key = WalletKey {
@@ -7043,30 +7064,11 @@ pub fn export_chain_json(settings: &Settings, output_path: &Path) -> Result<(u32
 
 
 pub fn load_or_init_wallet(settings: &Settings) -> Result<WalletFile> {
-    let _guard = storage_lock().lock().expect("storage mutex poisoned");
-    let paths = NodePaths::from_settings(settings);
-    paths.ensure_dirs()?;
-    if paths.wallet_file.exists() {
-        let raw = fs::read_to_string(&paths.wallet_file)?;
-        let w: WalletFile = serde_json::from_str(&raw)?;
-        w.ensure_network(settings)?;
-        Ok(w)
-    } else {
-        let w = WalletFile::new(&settings.network.name);
-        write_wallet_file(&paths, &w)?;
-        Ok(w)
-    }
+    wallet_security::load_wallet(settings, false)
 }
 
 pub fn save_wallet(settings: &Settings, wallet: &WalletFile) -> Result<()> {
-    let _guard = storage_lock().lock().expect("storage mutex poisoned");
-    let paths = NodePaths::from_settings(settings);
-    paths.ensure_dirs()?;
-    write_wallet_file(&paths, wallet)
-}
-
-fn write_wallet_file(paths: &NodePaths, wallet: &WalletFile) -> Result<()> {
-    write_text_replace(&paths.wallet_file, &serde_json::to_string_pretty(wallet)?)
+    wallet_security::persist_wallet(settings, wallet)
 }
 
 pub(crate) fn write_text_replace(path: &Path, body: &str) -> Result<()> {

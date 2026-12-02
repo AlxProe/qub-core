@@ -1,10 +1,10 @@
 [package]
 name = "qubd"
-version = "1.8.8"
+version = "1.8.9"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 authors = ["QUB Core"]
-description = "Qubit Coin v1.8.8 HF135 local mining, storage/replay efficiency and JIN sale availability; preserves HF133 at 100000"
+description = "QUB Core v1.8.9 private wallet security candidate; unchanged HF135 consensus"
 readme = "README.md"
 
 [features]
@@ -12,9 +12,16 @@ default = []
 pooled-mining-placeholder = []
 jin-native-coin-placeholder = []
 hf135-evidence = []
+# Private fixture runner only; release profiles refuse this feature.
+hf189-review = []
 
 [dependencies]
 anyhow = "1.0"
+argon2 = { version = "=0.5.3", features = ["zeroize"] }
+chacha20poly1305 = "=0.10.1"
+fs2 = "=0.4.3"
+zeroize = { version = "=1.8.2", features = ["derive"] }
+rpassword = "=7.4.0"
 eframe = { version = "=0.34.1", default-features = true }
 
 # Pin wgpu stack to known-good versions.
@@ -62,3 +69,6 @@ strip = true
 winresource = "0.1"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 ico = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

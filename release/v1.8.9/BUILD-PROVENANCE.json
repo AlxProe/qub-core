@@ -1,0 +1,37 @@
+{
+  "accepted_artifacts_sha256": "4009209569a834cb499e8f1464e3fbb34d07ee1e4b3fadae6ae7c24355fdfaca",
+  "accepted_native_integration": "r6 accepted before release build",
+  "accepted_report_sha256": "067be72c99c8953eccc8e769e4abbdf786e8db95d00be182a0f90642516c9e75",
+  "accepted_source_manifest_sha256": "3a0a112d5600aac35a2331af777fc6bd7a97b403fa48ff7af05d992a863e7f1b",
+  "artifacts": {
+    "QUB-Core-v1.8.9-Windows-x64-mainnet-Setup.exe": {
+      "bytes": 12669897,
+      "sha256": "c739b6715b8ce44acdfbe0ddca818472af03f9a473248faef2cdfb85715a5898"
+    },
+    "QUB-Core-v1.8.9-windows-x64-mainnet.zip": {
+      "bytes": 15512538,
+      "sha256": "7b27444cd77dd9caadc2c4b11a7886c9363b6970b69ad6dd6b7c2c8ae2fb00af"
+    }
+  },
+  "build_inputs_sha256": "876d7ec8e596f8b9a9c427e1ba2f701d091808fcee9e4ff2734620e12fe1a562",
+  "chain_upgrade": false,
+  "channel": "mainnet",
+  "consensus": "HF135 unchanged",
+  "inno_setup": "6.7.4",
+  "limitations": [
+    "Checksums are integrity identifiers, not publisher signatures.",
+    "No fresh full GUI/installation run was performed during publication preparation."
+  ],
+  "msvc": "14.44.35207",
+  "native_identity_tests_passed": 6,
+  "no_dynamic_msvc_crt": true,
+  "platform": "windows-x64",
+  "publication_changes": "Public documentation and supplemental third-party notices only; all compiled inputs and Windows binaries match the accepted build.",
+  "release_build": "r2 accepted",
+  "runtime_features": [],
+  "rust": "1.100.1",
+  "schema": 1,
+  "unsigned": true,
+  "version": "1.8.9",
+  "windows_sdk": "10.0.26100.0"
+}

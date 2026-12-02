@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PROTOCOL_VERSION: u32 = 2;
-const USER_AGENT: &str = "/QUB Core:1.8.8/"; // HF130 bounded recovery; unchanged wire protocol
+const USER_AGENT: &str = concat!("/QUB Core:", env!("CARGO_PKG_VERSION"), "/"); // HF130 bounded recovery; unchanged wire protocol
 const LAN_DISCOVERY_MAGIC: &str = "qub-lan-discovery-v1";
 const GLOBAL_PEER_LIVE_SECS: u64 = 900;
 const RELAY_REACHABILITY_CACHE_SECS: u64 = 300;

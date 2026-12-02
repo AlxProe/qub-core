@@ -67,11 +67,11 @@ fn verify_installer(request: &Request) -> Result<File> {
     if request.sha256.len() != 64 || hf128_sha256_file(&request.installer)? != request.sha256 {
         anyhow::bail!("staged installer SHA256 mismatch");
     }
-    let (version, status, signer) = hf128_installer_metadata(&request.installer)?;
+    let (version, status, signer, certificate_sha256, timestamped) = hf128_installer_metadata(&request.installer)?;
     if version.is_empty() || compare_versions(&version, &request.version) != std::cmp::Ordering::Equal {
         anyhow::bail!("installer version mismatch: {version}");
     }
-    hf128_validate_installer_signature(&status, &signer, request.allow_unsigned)?;
+    hf128_validate_installer_signature(&status, &signer, &certificate_sha256, timestamped, request.allow_unsigned)?;
     Ok(held)
 }
 
@@ -189,7 +189,7 @@ fn apply(plan: &Plan) -> Result<()> {
     if !status.success() {
         anyhow::bail!("installer exited with {:?}; inspect setup.log. Files may be partially updated; no automatic relaunch was attempted", status.code());
     }
-    let (installed, _, _) = hf128_installer_metadata(&plan.app)?;
+    let (installed, _, _, _, _) = hf128_installer_metadata(&plan.app)?;
     if installed.is_empty() || compare_versions(&installed, &plan.request.version) != std::cmp::Ordering::Equal {
         anyhow::bail!("installed GUI version mismatch: {installed}; no automatic relaunch was attempted");
     }

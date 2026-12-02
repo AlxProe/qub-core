@@ -209,6 +209,7 @@ fn synthetic_spend(chain: &mut ChainState, settings: &Settings, marker: u8) -> T
         created_height: 0,
     };
     let wallet = WalletFile {
+        loaded_digest: None,
         version: 1,
         network: settings.network.name.clone(),
         keys: vec![key],

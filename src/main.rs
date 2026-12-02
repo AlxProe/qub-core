@@ -28,12 +28,26 @@ fn run() -> Result<()> {
         help(&config_path);
         return Ok(());
     }
+    let unlock = args.iter().any(|a| a == "--unlock-wallet");
+    args.retain(|a| a != "--unlock-wallet");
+    if args.is_empty() { bail!("A command is required after --unlock-wallet"); }
+    if unlock {
+        if matches!(args[0].as_str(), "node"|"rpc-api"|"explorer-api") {bail!("Node/API services do not accept wallet unlock; run signing commands separately");}
+        let password = prompt_wallet_password("Wallet passphrase (not saved): ")?;
+        let scope = if matches!(args[0].as_str(), "pool-mine"|"pool-join") {wallet_vault::Access::Mining}else{wallet_vault::Access::Full};
+        unlock_wallet(&settings, &password, scope)?;
+    }
     // Finite commands must not exit with detached maintenance holding a lease.
     // The GUI is a separate binary; persistent services keep background work.
     if !matches!(args[0].as_str(), "node" | "rpc-api" | "explorer-api") {
         use_inline_storage_maintenance_for_cli();
     }
     match args[0].as_str() {
+        "wallet-encrypt" => cmd_wallet_security(&settings, "encrypt"),
+        "wallet-change-password" => cmd_wallet_security(&settings, "change"),
+        "wallet-backup" => cmd_wallet_security(&settings, "backup"),
+        "wallet-security-status" => cmd_wallet_security(&settings, "status"),
+        "wallet-finish-migration" => cmd_wallet_security(&settings, "finish"),
         "init" => cmd_init(&settings),
         "info" => cmd_info(&settings),
         "status-fast" => cmd_status_fast(&settings),
@@ -181,7 +195,7 @@ fn status_fast_json(settings: &Settings, include_local_paths: bool) -> Result<se
         let mut value = serde_json::json!({
             "ok": false,
             "mode": "status-fast",
-            "version": "1.8.8",
+            "version": env!("CARGO_PKG_VERSION"),
             "network": settings.network.name,
             "chain_file_exists": false,
             "fast_storage_exists": false,
@@ -263,7 +277,7 @@ fn status_fast_json(settings: &Settings, include_local_paths: bool) -> Result<se
     let mut value = serde_json::json!({
         "ok": true,
         "mode": "status-fast",
-        "version": "1.8.8",
+        "version": env!("CARGO_PKG_VERSION"),
         "status_source": source_name,
         "network": status.network,
         "storage_engine": status.storage_engine,
@@ -455,8 +469,7 @@ fn cmd_wallet_new(settings: &Settings) -> Result<()> {
     save_wallet(settings, &wallet)?;
     println!("address: {}", key.address);
     println!("public_key: {}", key.public_key_hex);
-    println!("secret_key_hex: {}", key.secret_key_hex);
-    eprintln!("WARNING: v1 local wallet stores plaintext secret_key_hex in wallet.json.");
+    eprintln!("Private key stored locally; it is never printed. Create a fresh encrypted wallet backup.");
     Ok(())
 }
 fn cmd_wallet_list(settings: &Settings) -> Result<()> {
@@ -1662,7 +1675,7 @@ fn create_local_pool_share(
 fn cmd_pool_join(settings: &Settings, pool_id_s: &str, miner_address: Option<&str>) -> Result<()> {
     p2p::mining_safety_check(settings)?;
     let mut chain = p2p::load_validated_mining_chain(settings)?;
-    let wallet = load_or_init_wallet(settings)?;
+    let wallet = load_wallet_for_mining(settings)?;
     let pool_id = Hash256::from_hex(pool_id_s)?;
     let key = wallet_key_for_pool(settings, &wallet, miner_address)?;
     let (txid, nonce) = create_local_pool_share(settings, &mut chain, pool_id, &key, 0, true)?;
@@ -1690,7 +1703,7 @@ fn cmd_pool_mine(
 ) -> Result<()> {
     let pool_id = Hash256::from_hex(pool_id_s)?;
     let mut chain = p2p::load_validated_mining_chain(settings)?;
-    let mut wallet = load_or_init_wallet(settings)?;
+    let mut wallet = load_wallet_for_mining(settings)?;
     if miner_address.is_none() && wallet.default_key().is_none() {
         let key = wallet.create_key(settings, "pool-miner", chain.height())?;
         println!("created pool miner address: {}", key.address);
@@ -2929,8 +2942,8 @@ fn explorer_route(
     }
     if path.is_empty() || path == "/" || path == "/api" || path == "/api/v1" {
         return Ok(serde_json::json!({
-            "service": "Qubit Coin Explorer API",
-            "version": "1.8.8",
+            "service": "QUB Explorer API",
+            "version": env!("CARGO_PKG_VERSION"),
             "network": settings.network.name,
             "endpoints": [
                 "/api/v1/status-fast",
@@ -3778,5 +3791,33 @@ fn take_flag(args: &mut Vec<String>, flag: &str) -> Option<String> {
     }
 }
 fn help(config: &str) {
-    println!("QUB Core v1.8.8\nUsage: qubd --config {config} <command>\nCommands: init, info, status-fast, storage-stats, export-chain-json [path], validate, node, sync, peers, peers-raw, preflight, wallet-new, wallet-address, wallet-list, balance, mempool, relay-mempool, block-relay-status, relay-pending-block, tx-delivery-status [txid], relay-pending-txs, send <address> <amount> [fee], send-jin <address> <amount_jin> [fee] [JIN|QUB], send-multi <QUB|JIN> <addr:amount,...> [fee] [JIN|QUB], blast-create <total_qub> <per_claim_qub> <max_claims> [private_code] [fee], blast-claim <QUBBLAST1|txid|vout|code> [claimant-address], convert-jin-token <matrix-address> <amount_jin> [fee] [JIN|QUB], jin-balance [address], jin-sale-list, buy-jin <listing-id> <amount_jin> [fee], qub-jin-infusion, infuse-jin-qub <amount_jin> [fee], melt-qub-jin <amount_qub> [fee] [min_jin], mine [blocks] [address], pool-list, pool-info <pool-id>, pool-create <name> [commission_bps] [capacity_slots] [manager-address] [fee], pool-top-up <pool-id> <extra_capacity_slots> [fee], pool-set-commission <pool-id> <new_commission_bps> [fee], pool-rename <pool-id> <new-name> [fee], pool-join <pool-id> [miner-address], pool-mine <pool-id> [blocks] [miner-address], qns-resolve <name.qub>, qns-price <name.qub>, qns-list [address], qns-register <name.qub> [target-address] [fee], explorer-api [bind], rpc-api [bind]");
+    println!("Wallet security: wallet-encrypt | wallet-change-password | wallet-backup | wallet-security-status | wallet-finish-migration");
+    println!("Add --unlock-wallet to an interactive signing command. Passwords are never command-line arguments. Node/API services stay locked.");
+    println!("QUB Core v1.8.9\nUsage: qubd --config {config} <command>\nCommands: init, info, status-fast, storage-stats, export-chain-json [path], validate, node, sync, peers, peers-raw, preflight, wallet-new, wallet-address, wallet-list, balance, mempool, relay-mempool, block-relay-status, relay-pending-block, tx-delivery-status [txid], relay-pending-txs, send <address> <amount> [fee], send-jin <address> <amount_jin> [fee] [JIN|QUB], send-multi <QUB|JIN> <addr:amount,...> [fee] [JIN|QUB], blast-create <total_qub> <per_claim_qub> <max_claims> [private_code] [fee], blast-claim <QUBBLAST1|txid|vout|code> [claimant-address], convert-jin-token <matrix-address> <amount_jin> [fee] [JIN|QUB], jin-balance [address], jin-sale-list, buy-jin <listing-id> <amount_jin> [fee], qub-jin-infusion, infuse-jin-qub <amount_jin> [fee], melt-qub-jin <amount_qub> [fee] [min_jin], mine [blocks] [address], pool-list, pool-info <pool-id>, pool-create <name> [commission_bps] [capacity_slots] [manager-address] [fee], pool-top-up <pool-id> <extra_capacity_slots> [fee], pool-set-commission <pool-id> <new_commission_bps> [fee], pool-rename <pool-id> <new-name> [fee], pool-join <pool-id> [miner-address], pool-mine <pool-id> [blocks] [miner-address], qns-resolve <name.qub>, qns-price <name.qub>, qns-list [address], qns-register <name.qub> [target-address] [fee], explorer-api [bind], rpc-api [bind]");
+}
+
+fn prompt_wallet_password(prompt:&str)->Result<zeroize::Zeroizing<String>> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {bail!("Wallet passwords require an interactive terminal; do not pass them in arguments, environment variables or scripts");}
+    Ok(zeroize::Zeroizing::new(rpassword::prompt_password(prompt)?))
+}
+fn cmd_wallet_security(settings:&Settings,action:&str)->Result<()> {
+    let path=NodePaths::from_settings(settings).wallet_file;
+    let context=wallet_context(settings);
+    match action {
+        "encrypt"|"change"=>{
+            eprintln!("Keep the encrypted backup and passphrase separately. There is no password reset. Close other Core processes using this wallet first.");
+            let old=if action=="change" {Some(prompt_wallet_password("Current passphrase: ")?)}else{None};
+            let password=prompt_wallet_password("New passphrase (at least 12 characters): ")?;
+            let confirm=prompt_wallet_password("Repeat new passphrase: ")?;
+            if *password!=*confirm {bail!("Passphrases do not match; no file changed");}
+            let backup=if let Some(old)=old {change_wallet_password(settings,&old,&password)?}else{encrypt_wallet(settings,&password)?};
+            println!("Verified encrypted backup: {}",backup.display());
+            println!("Existing addresses preserved. This command ends its unlock session on exit.");
+        }
+        "backup"=>println!("Encrypted backup: {}",wallet_vault::backup(&path,&context)?.display()),
+        "finish"=>{wallet_vault::finish_migration(&path,&context)?;println!("Migration completed after exact legacy-byte comparison.");}
+        _=>println!("Wallet protection: {:?}",wallet_security_state(settings)?),
+    }
+    wallet_vault::lock_all();Ok(())
 }

@@ -30,8 +30,8 @@ fn main() {
         icon_dir.write(&mut file).expect("write ico file");
 
         let is_testnet = build_config.eq_ignore_ascii_case("testnet");
-        let product_name = if is_testnet { "Qubit Coin Core Testnet" } else { "Qubit Coin Core" };
-        let file_description = if is_testnet { "Qubit Coin Core Testnet" } else { "Qubit Coin Core" };
+        let product_name = if is_testnet { "QUB Core Testnet" } else { "QUB Core" };
+        let file_description = if is_testnet { "QUB Core Testnet" } else { "QUB Core" };
 
         let mut res = winresource::WindowsResource::new();
         res.set_icon(ico_path.to_str().expect("ico path str"));
@@ -41,8 +41,8 @@ fn main() {
         // the GUI, P2P/RPC identity and the installer. The updater verifies
         // installer metadata, while operators commonly use the executable
         // metadata for incident response and release diagnostics.
-        res.set("ProductVersion", "1.8.8");
-        res.set("FileVersion", "1.8.8.0");
+        res.set("ProductVersion", env!("CARGO_PKG_VERSION"));
+        res.set("FileVersion", &format!("{}.0", env!("CARGO_PKG_VERSION")));
         res.compile().expect("compile windows resources");
     }
 }

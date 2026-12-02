@@ -1,80 +1,42 @@
-# HF133 / v1.8.6 native candidate
+# QUB Core
 
-This is not a public release. See HF133-CONSENSUS.md and HF133-PUBLIC-RELEASE.md.
-Run the supplied HF133 native bundle; historical HF132 build instructions below
-do not apply to this candidate. No testnet/regtest run is required or authorized.
+QUB Core is the desktop app and command-line implementation of the QUB proof-of-work network, with native QUB Coin (QUB) and JIN Coin support. The QUB ticker, logo, chain identity and existing addresses are unchanged.
 
-# QUB Core v1.8.5 / HF132
+## v1.8.9
 
-HF132 is a synchronization and mining reliability release candidate for the
-deployed HF128 / v1.8.4 network. It incorporates the unreleased HF129-HF131
-fixes and adds the mature-chain synchronization review described below.
-There is no new chain activation, block format or economic rule.
+This Windows release adds optional local wallet encryption and updates the app name to **QUB Core**. The QUB ticker, logo, addresses, chain identity and HF135 consensus rules remain unchanged. There is no new hard fork or activation height.
 
-Use `HF132-v185-DEPLOY-RUNBOOK.md` for the current deployment procedure.
-Older release documents retained in this tree are historical. Preparation
-evidence and remaining platform/live checks are in `HF132-v185-TEST-REPORT.md`.
-The source archive alone does not establish production availability.
+- Separate protection and lock/unlock controls for the native QUB/JIN wallet and Ethereum wallet.
+- Native mining-only unlock keeps transaction access locked. Full unlock expires after ten minutes; mining-only access lasts until locking or closing Core.
+- Password changes and encrypted backup handling.
+- Existing installations reuse their installation directory and identity. New installations default to `%LOCALAPPDATA%\Programs\QUB Core`.
 
-## Synchronization and mining
+Official downloads: <https://download.qubit-coin.io/>
 
-- Auto/manual wallet refresh share one attached snapshot reader. A slow read
-  cannot be abandoned by a timeout and replaced by overlapping readers.
-- Existing FCE readers no longer hold the storage writer mutex during full
-  disk reads/replay. Busy UI captures defer without entering a full replay.
-- Already validated synchronization candidates retain their validation work.
-  Cold disk baselines and genuinely divergent candidates still undergo full
-  consensus validation; structural UI snapshots cannot authorize adoption.
-- Committed suffix progress survives a moving target. Duplicate peer chunks
-  avoid needless fork backtracking. Healthy peers get network time after a
-  stalled peer; chain diffusion runs after the catch-up writer is released.
-- Start keeps the selected Solo/Pool intent while the mining safety guard
-  establishes an eligible parent. Stop cancels mining without canceling the
-  independent chain catch-up. Parent checks and delivery proofs remain.
-- Displayed progress derives from observed blocks, with expiring rate/ETA.
-  Wallet completion, last observed height and verified network tip are distinct.
-- Embedded RPC read callbacks work on an immutable captured chain, releasing
-  the canonical mutex before expensive response calculation.
+Release notes: [RELEASE_NOTES-v1.8.9.md](RELEASE_NOTES-v1.8.9.md)
 
-HF131 resource cleanup, found-candidate handling, pinned QNS payouts and RPC
-retryability fixes are retained. Pool-share cancellation and bounded work
-batches from HF130 remain. Actual CPU/GPU behavior requires native Windows
-mainnet smoke; this source does not promise a hashrate or catch-up duration.
+Mining guide: [README-MINER-WINDOWS.md](README-MINER-WINDOWS.md)
 
-## Compatibility
+## Upgrade and wallet backups
 
-Mainnet epoch 2 remains at #24000, block version 2, P2P protocol 2 and storage
-format QUB-FCE-1. Genesis, checkpoints, difficulty, rewards, pool/share rules,
-transaction serialization and QNS/JIN activations remain unchanged.
-The deployed HF128 pool source, all seven configuration TOMLs, GPU kernel,
-nonce scanner/work-item policy and P2P wire enum are pinned by source policy.
-HF131 GPU resource lifetime changes are retained around those unchanged work
-routines. The pool coinbase string `/QUB Core v1.8.4/` is deliberately retained
-as existing template data. Cargo.lock is unchanged from HF131 r4.
+Back up your wallet, stop mining and close Core before running the installer. An upgrade does not require uninstalling Core or deleting your data. The installer preserves existing configuration and wallet data.
 
-Explorer 0.7.3 remains deployed; its static assets are not republished by this
-release. The existing seed/API compatibility bridge and snapshot publisher
-checks remain in the runbook. Jinex Wallet is not a deployment dependency.
+Encryption is optional and must be enabled in the wallet controls. Existing supported plaintext wallets remain readable by v1.8.9. Once encrypted, a wallet requires a supporting Core version and its password; v1.8.8 cannot read that encrypted wallet. There is no password-reset service. Keep the matching password and encrypted backup securely, separately from each other. Old plaintext backups remain sensitive.
 
-## Release workflow
+## Source and build provenance
 
-Internal/native tests -> isolated GUI mainnet smoke -> NYC3 and AMS3 seeds/API
--> dist packaging -> copied portable smoke -> public dist -> GitHub/Telegram.
-No operator regtest/LAN lab or fixed multi-hour soak is required. Native tests
-still use isolated fixture networks internally. Unobserved hardware/live
-behavior must be recorded honestly rather than marked as a passed test.
+The compiled Rust source, Cargo files, build script, Windows installer script and configuration in this release match the accepted Windows build. Public documentation and release provenance are maintained separately. See [release/v1.8.9](release/v1.8.9) for the frozen input inventory and publication metadata.
 
-The release kit extracts directly into the existing `qub-node` directory.
-PREPARE pins the source ZIP hash and creates a separate hash-named source and
-evidence directory. Existing assets and Cargo cache are reused without moving
-the old working source. A closed, checked previous mainnet smoke copy may be
-the history source for a fresh HF132 smoke directory.
+The `hf189-review` feature is a development-only synthetic-wallet test harness. It is not enabled in the release build. Private operator launchers and machine-specific acceptance reports are excluded from the public source.
 
-Runtime graphics/audio/fonts/video, wallets, chain data, private keys and build
-outputs are excluded from this source archive. Gate 0 restores checked local
-passive assets after verifying untouched source. Do not regenerate the source
-manifest during deployment: that would approve different, unreviewed bytes.
+Windows release binaries are supplied for v1.8.9. The separately linked Linux seed binary remains the tested v1.8.8/HF135 version; no seed deployment is part of this Windows release.
 
-See `RELEASE_NOTES-v1.8.5-HF132.md`, `HF132-v185-RELIABILITY-REVIEW.md` and
-`HF132-v185-TEST-REPORT.md`. `HF132-v185-TELEGRAM-POST.txt` is an unpublished
-announcement draft to use only after the publication gates pass.
+## Signing and third-party components
+
+This release is unsigned. SHA-256 checksums identify exact files; they are not a publisher signature. Trusted Windows signing is deferred. SignPath is not a dependency of Core or its updater.
+
+The project is licensed under Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). Dependencies and fonts retain their own licenses. The distribution includes dependency notices and a supplemental third-party license archive accompanies the release.
+
+The official download and explorer domains remain on `qubit-coin.io`. Domain migration and the planned Enjin bridge are outside this release.
+
+Historical runbooks are retained for provenance. They describe their named releases and should not be used to redeploy current production services.

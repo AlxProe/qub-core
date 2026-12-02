@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "enforce_signed_updates": false,
+  "allowed_certificates": []
+}

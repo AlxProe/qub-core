@@ -2,6 +2,9 @@
 
 use anyhow::{Context as AnyhowContext, Result};
 use eframe::egui;
+mod core_wallet_security;
+use core_wallet_security::*;
+use zeroize::Zeroize;
 use qubd::*;
 use image::AnimationDecoder;
 use qrcode::{QrCode, types::Color as QrColor};
@@ -42,12 +45,11 @@ use std::process::{Command, Stdio};
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-const APP_TITLE: &str = "Qubit Coin Core";
-const APP_TITLE_TESTNET: &str = "Qubit Coin Core Testnet";
-const APP_VERSION: &str = "v1.8.8";
+const APP_TITLE: &str = "QUB Core";
+const APP_TITLE_TESTNET: &str = "QUB Core Testnet";
+const APP_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const BUILD_CONFIG: &str = env!("QUB_BUILD_CONFIG");
 const LOGO_PATH: &str = "assets/qubit-coin-logo.png";
-const OPENING_BANNER_PATH: &str = "assets/opening-banner.png";
 const JIN_LOGO_PATH: &str = "assets/jin-coin-logo.png";
 const MINED_SOUND_PATH: &str = "assets/mined.mp3";
 const NETWORK_MINED_SOUND_PATH: &str = "assets/network-mined.mp3";
@@ -73,7 +75,7 @@ const LEGACY_TESTNET_UPDATE_URL: &str = "https://download.qubit-coin.io/testnet/
 const DEFAULT_MAINNET_UPDATE_URL: &str = "https://download.qubit-coin.io/mainnet/windows-x64/manifest.json";
 const DEFAULT_TESTNET_UPDATE_URL: &str = "https://download.qubit-coin.io/testnet/windows-x64/manifest.json";
 const DEFAULT_UPDATE_URL: &str = DEFAULT_MAINNET_UPDATE_URL;
-const ALLOW_UNSIGNED_MAINNET_UPDATES_PRIVATE_BUILD: bool = true;
+const ALLOW_UNSIGNED_MAINNET_UPDATES_LEGACY_POLICY: bool = true;
 const UPDATE_CHECK_INTERVAL_SECS: u64 = 60;
 // The manifest and installer each have three bounded download attempts. Their
 // combined worst-case network budget is a little over 15 minutes, before local
@@ -337,6 +339,8 @@ fn hf130_run_gui_catchup(settings: &Settings, run_deep: bool) -> Result<p2p::P2P
 }
 
 fn spawn_hf130_catchup_pulse(config_path: String, request: Hf130CatchupRequest) {
+        // Compile-time fixture isolation; absent from production builds.
+        if cfg!(feature = "hf189-review") { return; }
     hf130_queue_manual_repair(&HF130_CATCHUP_MANUAL_PENDING, request);
     if HF105_CATCHUP_IN_FLIGHT
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -523,7 +527,15 @@ fn default_setup_profile() -> SetupProfile {
     if build_channel() == "testnet" { SetupProfile::Testnet } else { SetupProfile::Mainnet }
 }
 
+#[cfg(all(feature = "hf189-review", not(debug_assertions)))]
+compile_error!("hf189-review is a private debug-only fixture; never distribute it as a release");
+#[cfg(feature = "hf189-review")]
+#[path = "qub_core/hf189_review.rs"]
+mod hf189_review;
+
 fn main() -> eframe::Result<()> {
+    #[cfg(feature = "hf189-review")]
+    return hf189_review::run();
     #[cfg(target_os = "windows")]
     {
         let mut args = std::env::args_os().skip(1);
@@ -823,7 +835,7 @@ enum EthereumSendMode { Single, Multi }
 struct EthereumSendRow { recipient: String, amount: String }
 impl Default for EthereumSendRow { fn default() -> Self { Self { recipient: String::new(), amount: String::new() } } }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct EthereumWalletEntry {
     address: String,
     private_key_hex: String,
@@ -832,15 +844,17 @@ struct EthereumWalletEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 struct EthereumWalletBook {
     wallets: Vec<EthereumWalletEntry>,
     selected_index: usize,
     rpc_url: String,
     chain_id: u64,
+    #[serde(skip)]
+    loaded_digest: Option<String>,
 }
 impl Default for EthereumWalletBook {
-    fn default() -> Self { Self { wallets: Vec::new(), selected_index: 0, rpc_url: ETHEREUM_DEFAULT_RPC_URLS[0].to_string(), chain_id: ETHEREUM_CHAIN_ID } }
+    fn default() -> Self { Self { wallets: Vec::new(), selected_index: 0, rpc_url: ETHEREUM_DEFAULT_RPC_URLS[0].to_string(), chain_id: ETHEREUM_CHAIN_ID, loaded_digest: None } }
 }
 
 #[derive(Debug, Clone)]
@@ -895,12 +909,13 @@ impl Default for EthereumBalanceState {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct EthereumWalletDialog {
     import_private_key: String,
     import_label: String,
     message: String,
 }
+impl Drop for EthereumWalletDialog { fn drop(&mut self) {self.import_private_key.zeroize();} }
 impl Default for EthereumWalletDialog {
     fn default() -> Self { Self { import_private_key: String::new(), import_label: "Ethereum wallet".to_string(), message: String::new() } }
 }
@@ -1788,6 +1803,8 @@ struct QubCoreApp {
     import_key_dialog: ImportKeyDialog,
     send_dialog: SendDialog,
     send_rx: Option<mpsc::Receiver<SendEvent>>,
+    wallet_security: WalletSecurityUi,
+    eth_wallet_load_error: Option<String>,
     eth_wallets: EthereumWalletBook,
     eth_wallet_dialog: EthereumWalletDialog,
     eth_balances: EthereumBalanceState,
@@ -1898,7 +1915,6 @@ struct QubCoreApp {
     enjin_metrics_rx: Option<mpsc::Receiver<std::result::Result<EnjinMatrixMetrics, String>>>,
     enjin_metrics_in_flight: bool,
     last_enjin_metrics_refresh: ElapsedTimer,
-    opening_banner: Option<egui::TextureHandle>,
     initial_loading: bool,
     initial_loading_started_at: Instant,
     pending_start_mining_on_open: bool,
@@ -1938,7 +1954,7 @@ struct BlockCard {
 }
 
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 struct ImportKeyDialog {
     open: bool,
     secret_key_hex: String,
@@ -1946,6 +1962,8 @@ struct ImportKeyDialog {
     message: String,
     success: bool,
 }
+
+impl Drop for ImportKeyDialog { fn drop(&mut self) {self.secret_key_hex.zeroize();} }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SendDialogStatus {
@@ -2231,8 +2249,12 @@ impl QubCoreApp {
         apply_theme(&cc.egui_ctx, &prefs.theme);
         apply_visual_tuning(&cc.egui_ctx);
         install_optional_font(&cc.egui_ctx);
+        #[cfg(all(test,feature="hf189-review"))] eprintln!("constructor: font");
         preload_core_audio();
 
+        let initial_eth = load_ethereum_wallet_book();
+        #[cfg(all(test,feature="hf189-review"))] eprintln!("constructor: eth");
+        let initial_eth_error = initial_eth.as_ref().err().map(|e|format!("{e:#}"));
         let mut app = Self {
             prefs,
             snapshot: ChainSnapshot::default(),
@@ -2250,7 +2272,9 @@ impl QubCoreApp {
             import_key_dialog: ImportKeyDialog::default(),
             send_dialog: SendDialog::default(),
             send_rx: None,
-            eth_wallets: load_ethereum_wallet_book().unwrap_or_default(),
+            wallet_security: WalletSecurityUi::default(),
+            eth_wallet_load_error: initial_eth_error,
+            eth_wallets: initial_eth.unwrap_or_default(),
             eth_wallet_dialog: EthereumWalletDialog::default(),
             eth_balances: EthereumBalanceState::default(),
             eth_balance_rx: None,
@@ -2363,7 +2387,6 @@ impl QubCoreApp {
             enjin_metrics_rx: None,
             enjin_metrics_in_flight: false,
             last_enjin_metrics_refresh: ElapsedTimer::with_elapsed(Duration::from_secs(ENJIN_MATRIX_METRICS_REFRESH_SECS)),
-            opening_banner: load_asset_texture(&cc.egui_ctx, OPENING_BANNER_PATH, "opening-banner"),
             initial_loading: true,
             initial_loading_started_at: Instant::now(),
             pending_start_mining_on_open: false,
@@ -2399,14 +2422,18 @@ impl QubCoreApp {
         if app.prefs.gpu_device_selector.trim().is_empty() {
             app.prefs.gpu_device_selector = gpu_miner::GPU_DEVICE_ALL.to_string();
         }
+        #[cfg(all(test,feature="hf189-review"))] eprintln!("constructor: fields");
         app.normalize_update_prefs_for_network();
         app.apply_hf105_first_run_auto_restart_default();
+        #[cfg(all(test,feature="hf189-review"))] eprintln!("constructor: identity-before");
         app.update_runtime_identity();
+        #[cfg(all(test,feature="hf189-review"))] eprintln!("constructor: identity-after");
         if let Some(update_error) = consume_update_install_error() {
             app.update_auto_install_blocked = true;
             app.last_error = Some(update_error.clone());
             app.status_line = update_error;
         }
+        #[cfg(all(test,feature="hf189-review"))] eprintln!("constructor: snapshot-before");
         if app.prefs.setup_complete {
             let after_update_restart = consume_hf86_post_update_restart_marker();
             if after_update_restart {
@@ -2427,6 +2454,7 @@ impl QubCoreApp {
             app.initial_loading = false;
             app.status_line = "Setup wizard ready.".to_string();
         }
+        #[cfg(all(test,feature="hf189-review"))] eprintln!("constructor: snapshot-after");
         if !app.eth_wallets.wallets.is_empty() {
             app.start_ethereum_balance_refresh();
         }
@@ -2456,6 +2484,8 @@ impl QubCoreApp {
     }
 
     fn start_enjin_matrix_metrics_fetch(&mut self) {
+        // Compile-time fixture isolation; absent from production builds.
+        if cfg!(feature = "hf189-review") { return; }
         if self.enjin_metrics_in_flight { return; }
         if !self.snapshot.network.eq_ignore_ascii_case("mainnet") { return; }
         let (tx, rx) = mpsc::channel();
@@ -2498,20 +2528,8 @@ impl QubCoreApp {
     }
 
     fn version_network_label(&self) -> String {
-        if self.snapshot.network.eq_ignore_ascii_case("testnet") {
-            format!("{} (Testnet)", APP_VERSION)
-        } else if self.snapshot.network.eq_ignore_ascii_case("regtest") || self.snapshot.network.eq_ignore_ascii_case("regtest-lan") {
-            format!("{} ({})", APP_VERSION, self.snapshot.network)
-        } else if self.is_mainnet_network() {
-            let activation = qubd::MAINNET_DAA_V3_ACTIVATION_HEIGHT;
-            if self.snapshot.height >= activation {
-                format!("{} | HF133 active", APP_VERSION)
-            } else {
-                format!("{} | HF133 ready at #{}", APP_VERSION, activation)
-            }
-        } else {
-            APP_VERSION.to_string()
-        }
+        // Network/consensus details belong in their own telemetry, not the version label.
+        APP_VERSION.to_string()
     }
 
 
@@ -3700,6 +3718,8 @@ Personal record: {}", format_hps(current), format_hps(peak)));
     }
 
     fn ensure_p2p_node_started(&mut self) {
+        // Compile-time fixture isolation; absent from production builds.
+        if cfg!(feature = "hf189-review") { return; }
         if self.p2p_node_started { return; }
         match load_gui_settings(&self.prefs.config_path) {
             Ok(settings) if settings.p2p.enabled => {
@@ -3738,6 +3758,8 @@ Personal record: {}", format_hps(current), format_hps(peak)));
     }
 
     fn start_update_check(&mut self, force: bool) {
+        // Compile-time fixture isolation; absent from production builds.
+        if cfg!(feature = "hf189-review") { return; }
         if self.update_dialog.status == UpdateStatus::Installing || self.update_close_ready { return; }
         if self.update_check_in_flight {
             if force {
@@ -3771,7 +3793,7 @@ Personal record: {}", format_hps(current), format_hps(peak)));
         // snapshot has loaded, when `snapshot.network` is still "not loaded".
         let allow_unsigned_update = build_channel() == "testnet"
             || (build_channel() == "mainnet"
-                && ALLOW_UNSIGNED_MAINNET_UPDATES_PRIVATE_BUILD);
+                && ALLOW_UNSIGNED_MAINNET_UPDATES_LEGACY_POLICY);
         let (tx, rx) = mpsc::channel();
         if let Err(err) = thread::Builder::new()
             .name("qub-update-check".to_string())
@@ -4116,13 +4138,10 @@ Personal record: {}", format_hps(current), format_hps(peak)));
     }
 
     fn import_private_key_from_dialog(&mut self) {
-        if !self.prefs.confirm_plaintext_wallet_risk {
-            self.import_key_dialog.message = "Confirm the plaintext wallet risk checkbox first.".to_string();
-            self.import_key_dialog.success = false;
-            return;
-        }
+
         match import_private_key_hex(&self.prefs.config_path, &self.import_key_dialog.secret_key_hex, &self.import_key_dialog.label) {
             Ok(address) => {
+                self.import_key_dialog.secret_key_hex.zeroize();
                 self.import_key_dialog.success = true;
                 self.import_key_dialog.message = format!("Imported private key for address {address}");
                 self.prefs.payout_address = address.clone();
@@ -6149,13 +6168,13 @@ Personal record: {}", format_hps(current), format_hps(peak)));
             .default_width(560.0)
             .show(ctx, |ui| {
                 self.ui_icon_label(ui, "import-private-key", "Import private key");
-                ui.small("Paste a 32-byte hex private key. This stores plaintext secret_key_hex in wallet.json, exactly like locally-created v1 keys.");
+                ui.small("Paste a 32-byte hex private key. Encrypt and unlock the QUB wallet in Wallet security first.");
                 ui.add_space(8.0);
                 ui.label("Label");
                 ui.text_edit_singleline(&mut self.import_key_dialog.label);
                 ui.label("secret_key_hex");
-                ui.add(egui::TextEdit::singleline(&mut self.import_key_dialog.secret_key_hex).password(true).desired_width(500.0));
-                ui.small("Do not import keys you use anywhere else. Back up wallet.json before relying on this key.");
+                secret_edit(ui,&mut self.import_key_dialog.secret_key_hex,500.0);
+                ui.small("Do not import keys you use anywhere else. Create a fresh encrypted backup after importing.");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if self.ui_icon_button(ui, "import-private-key", "Import").clicked() { self.import_private_key_from_dialog(); }
@@ -6167,6 +6186,7 @@ Personal record: {}", format_hps(current), format_hps(peak)));
                 }
             });
         if want_close { open = false; }
+        if !open { self.import_key_dialog.secret_key_hex.zeroize(); }
         self.import_key_dialog.open = open;
     }
 
@@ -6930,7 +6950,7 @@ Personal record: {}", format_hps(current), format_hps(peak)));
             .default_width(560.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| { self.ui_icon(ui, "convert", 18.0); ui.label(egui::RichText::new("JIN Coin -> JIN Token conversion request").strong()); });
-                ui.small("This burns/locks native JIN Coin on Qubit Chain and creates an on-chain bridge request for 1:1 JIN Token payout on Enjin Matrixchain. JIN Token is integer-only, so the amount must be whole JIN.");
+                ui.small("This burns/locks native JIN Coin on QUB chain and creates an on-chain bridge request for 1:1 JIN Token payout on Enjin Matrixchain. JIN Token is integer-only, so the amount must be whole JIN.");
                 ui.add_space(8.0);
                 let locked = matches!(self.conversion_dialog.status, SendDialogStatus::Sending | SendDialogStatus::Pending | SendDialogStatus::Confirmed);
                 ui.label("Enjin Matrixchain address / account id");
@@ -7806,6 +7826,7 @@ Personal record: {}", format_hps(current), format_hps(peak)));
 
 impl eframe::App for QubCoreApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_wallet_security();
         self.poll_miner_events();
         self.poll_benchmark();
         self.poll_p2p_node();
@@ -7937,6 +7958,7 @@ impl eframe::App for QubCoreApp {
         }
         egui::Panel::top("top_bar").show_inside(ui, |ui| self.ui_header(ui));
         egui::Panel::bottom("status_bar").show_inside(ui, |ui| self.ui_status(ui));
+        self.ui_wallet_security(ui.ctx());
         if !self.prefs.setup_complete {
             egui::CentralPanel::default().show_inside(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.ui_setup_wizard(ui));
@@ -8112,21 +8134,14 @@ impl QubCoreApp {
         ui.allocate_ui_at_rect(rect, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space((rect.height() * 0.06).max(24.0));
-                if let Some(texture) = &self.opening_banner {
-                    let max_w = (rect.width() * 0.58).min(780.0);
-                    let size = texture.size_vec2();
-                    let scale = if size.x > 0.0 { max_w / size.x } else { 1.0 };
-                    let wanted = egui::vec2(size.x * scale, size.y * scale);
-                    let sized = egui::load::SizedTexture::new(texture.id(), wanted);
-                    ui.add(egui::Image::from_texture(sized));
-                } else {
-                    if let Some(texture) = &self.logo {
-                        let sized = egui::load::SizedTexture::new(texture.id(), egui::vec2(118.0, 118.0));
-                        ui.add(egui::Image::from_texture(sized).corner_radius(16));
-                    }
-                    ui.add_space(20.0);
-                    ui.label(egui::RichText::new("Qubit Coin Core").size(72.0).strong().color(egui::Color32::WHITE));
+                // Render the brand as text; legacy installations can still contain
+                // an opening-banner.png with the former name baked into its pixels.
+                if let Some(texture) = &self.logo {
+                    let sized = egui::load::SizedTexture::new(texture.id(), egui::vec2(118.0, 118.0));
+                    ui.add(egui::Image::from_texture(sized).corner_radius(16));
                 }
+                ui.add_space(20.0);
+                ui.label(egui::RichText::new(app_title()).size(72.0).strong().color(egui::Color32::WHITE));
                 ui.add_space(12.0);
                 ui.label(egui::RichText::new(APP_VERSION).size(30.0).strong().color(egui::Color32::WHITE));
                 ui.add_space(32.0);
@@ -8167,9 +8182,10 @@ impl QubCoreApp {
                         ui.add_space(10.0);
                         ui.label(egui::RichText::new(self.version_network_label()).size(16.0).weak());
                     });
-                    ui.small("Installer + auto-update ready build");
+                    ui.small("Local wallet protection • QUB mainnet");
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Wallet security").clicked() { self.wallet_security.open = true; }
                     let (status, color) = self.mining_header_status();
                     ui.label(
                         egui::RichText::new(status)
@@ -8550,10 +8566,8 @@ impl QubCoreApp {
                         self.ui_icon(ui, "qub", 22.0);
                         ui.label(egui::RichText::new("QUB Chain").strong());
                     });
-                    ui.small("Native QUB wallet/address. Local private keys are stored in wallet.json for v1 Core wallet mode.");
-                    if ui.checkbox(&mut self.prefs.confirm_plaintext_wallet_risk, "I understand v1 local wallet stores plaintext private keys").changed() {
-                        self.prefs_dirty = true;
-                    }
+                    ui.small("Encrypt and unlock your QUB wallet before creating or importing an address.");
+                    if ui.button("QUB wallet security").clicked() { self.wallet_security.open=true; self.wallet_security.ethereum=false; }
                     ui.horizontal_wrapped(|ui| {
                         if self.ui_icon_button_enabled(ui, !self.wallet_create_in_flight, "wallet-address", if self.wallet_create_in_flight { "Creating address..." } else { "Create QUB address" }).clicked() {
                             self.create_wallet_address();
@@ -8602,7 +8616,7 @@ impl QubCoreApp {
                 if self.ui_icon_button_enabled(ui, self.delete_private_key_confirm, "delete-local-private-keys", "Delete local private key(s)").clicked() {
                     self.delete_local_private_keys();
                 }
-                ui.small("Deletion rewrites wallet.json without local keys. It is not a forensic secure-wipe guarantee on SSDs/backups.");
+                ui.small("Deletion removes keys from the active wallet. Backups and SSD remnants may still contain them.");
             });
 
         egui::CollapsingHeader::new("Benchmark")
@@ -8675,51 +8689,34 @@ impl QubCoreApp {
     }
 
     fn save_ethereum_wallets(&mut self) {
-        match save_ethereum_wallet_book(&self.eth_wallets) {
-            Ok(()) => self.eth_wallet_dialog.message = "Ethereum wallet book saved locally.".to_string(),
-            Err(err) => self.last_error = Some(format!("Ethereum wallet save failed: {err:#}")),
+        let result=if let Some(error)=&self.eth_wallet_load_error {Err(anyhow::anyhow!("Ethereum wallet is unavailable: {error}"))} else {save_ethereum_wallet_book(&self.eth_wallets)};
+        match result {
+            Ok(book)=>{self.eth_wallets=book;self.eth_wallet_dialog.message="Encrypted Ethereum wallet saved. Create a new backup after adding keys.".into();}
+            Err(err)=>{self.last_error=Some(format!("Ethereum wallet save failed: {err:#}"));self.reload_ethereum_public_book();}
         }
     }
-
+    fn add_ethereum_wallet(&mut self,entry:EthereumWalletEntry)->Result<()> {
+        if let Some(error)=&self.eth_wallet_load_error {anyhow::bail!("Ethereum wallet is unavailable: {error}");}
+        let mut book=self.eth_wallets.clone();
+        if book.wallets.iter().any(|w|w.address.eq_ignore_ascii_case(&entry.address)) {anyhow::bail!("This address is already in your wallet");}
+        book.wallets.push(entry);book.selected_index=book.wallets.len()-1;
+        self.eth_wallets=save_ethereum_wallet_book(&book)?;
+        self.eth_wallet_dialog.message="Address saved in the encrypted wallet. Create a fresh encrypted backup before receiving funds.".into();
+        self.start_ethereum_balance_refresh();Ok(())
+    }
     fn create_ethereum_wallet_hf102(&mut self) {
-        match generate_ethereum_wallet_entry(self.eth_wallet_dialog.import_label.trim()) {
-            Ok(entry) => {
-                let address = entry.address.clone();
-                self.eth_wallets.wallets.push(entry);
-                self.eth_wallets.selected_index = self.eth_wallets.wallets.len().saturating_sub(1);
-                self.save_ethereum_wallets();
-                self.eth_wallet_dialog.message = format!("Created Ethereum wallet {address}. Back up the local wallet file before using real funds.");
-                self.start_ethereum_balance_refresh();
-            }
-            Err(err) => self.last_error = Some(format!("Ethereum wallet create failed: {err:#}")),
-        }
+        let result=generate_ethereum_wallet_entry(self.eth_wallet_dialog.import_label.trim()).and_then(|entry|self.add_ethereum_wallet(entry));
+        if let Err(error)=result {self.last_error=Some(format!("Create Ethereum wallet: {error:#}"));self.wallet_security.open=true;self.wallet_security.ethereum=true;}
     }
-
     fn import_ethereum_wallet_hf102(&mut self) {
-        let key = self.eth_wallet_dialog.import_private_key.trim();
-        if key.is_empty() {
-            self.eth_wallet_dialog.message = "Paste an Ethereum private key first.".to_string();
-            return;
-        }
-        match ethereum_wallet_entry_from_private_key(key, self.eth_wallet_dialog.import_label.trim()) {
-            Ok(entry) => {
-                if self.eth_wallets.wallets.iter().any(|w| w.address.eq_ignore_ascii_case(&entry.address)) {
-                    self.eth_wallet_dialog.message = format!("Ethereum wallet {} is already imported.", entry.address);
-                    return;
-                }
-                let address = entry.address.clone();
-                self.eth_wallets.wallets.push(entry);
-                self.eth_wallets.selected_index = self.eth_wallets.wallets.len().saturating_sub(1);
-                self.eth_wallet_dialog.import_private_key.clear();
-                self.save_ethereum_wallets();
-                self.eth_wallet_dialog.message = format!("Imported Ethereum wallet {address}.");
-                self.start_ethereum_balance_refresh();
-            }
-            Err(err) => self.eth_wallet_dialog.message = format!("Import failed: {err:#}"),
-        }
+        let result=ethereum_wallet_entry_from_private_key(self.eth_wallet_dialog.import_private_key.trim(),self.eth_wallet_dialog.import_label.trim()).and_then(|entry|self.add_ethereum_wallet(entry));
+        if let Err(error)=result {self.last_error=Some(format!("Import Ethereum wallet: {error:#}"));}
+        else {self.eth_wallet_dialog.import_private_key.zeroize();}
     }
 
     fn start_ethereum_balance_refresh(&mut self) {
+        // Compile-time fixture isolation; absent from production builds.
+        if cfg!(feature = "hf189-review") { return; }
         if self.eth_balance_in_flight { return; }
         let Some(wallet) = self.selected_ethereum_wallet() else { return; };
         let rpc = self.eth_wallets.rpc_url.trim().to_string();
@@ -8854,10 +8851,9 @@ impl QubCoreApp {
     }
 
     fn start_ethereum_send_dialog(&mut self) {
-        let Some(wallet) = self.selected_ethereum_wallet() else {
-            self.eth_send_dialog.status = SendDialogStatus::Failed;
-            self.eth_send_dialog.message = "Create/import an Ethereum wallet first.".to_string();
-            return;
+        let wallet = match self.selected_ethereum_signing_wallet() {
+            Ok(wallet)=>wallet,
+            Err(error)=>{self.last_error=Some(format!("{error:#}"));self.wallet_security.open=true;self.wallet_security.ethereum=true;return;}
         };
         let rpc = self.eth_wallets.rpc_url.trim().to_string();
         let asset = self.eth_send_dialog.asset;
@@ -8991,15 +8987,14 @@ impl QubCoreApp {
         self.usdj_vault_dialog.txid.clear();
         self.usdj_vault_dialog.message.clear();
         if let Some(w) = self.selected_ethereum_wallet() {
-            if self.usdj_vault_dialog.receiver.trim().is_empty() { self.usdj_vault_dialog.receiver = w.address; }
+            if self.usdj_vault_dialog.receiver.trim().is_empty() { self.usdj_vault_dialog.receiver = w.address.clone(); }
         }
     }
 
     fn start_usdj_vault_action_hf107(&mut self) {
-        let Some(wallet) = self.selected_ethereum_wallet() else {
-            self.usdj_vault_dialog.status = SendDialogStatus::Failed;
-            self.usdj_vault_dialog.message = "Create/import an Ethereum wallet first.".to_string();
-            return;
+        let wallet = match self.selected_ethereum_signing_wallet() {
+            Ok(wallet)=>wallet,
+            Err(error)=>{self.last_error=Some(format!("{error:#}"));self.wallet_security.open=true;self.wallet_security.ethereum=true;return;}
         };
         let family = self.usdj_vault_dialog.asset.family().unwrap_or(StablecoinFamily::Usd);
         if !self.fiatj_contracts_ready_hf108(family) {
@@ -9090,7 +9085,7 @@ impl QubCoreApp {
                     ui.label("Receiver");
                     ui.text_edit_singleline(&mut self.usdj_vault_dialog.receiver);
                     if ui.button("Self").clicked() {
-                        if let Some(w) = self.selected_ethereum_wallet() { self.usdj_vault_dialog.receiver = w.address; }
+                        if let Some(w) = self.selected_ethereum_wallet() { self.usdj_vault_dialog.receiver = w.address.clone(); }
                     }
                 });
                 ui.horizontal(|ui| {
@@ -9162,7 +9157,9 @@ impl QubCoreApp {
                 ui.label(egui::RichText::new("Ethereum wallet and stablecoin contracts").weak());
             });
             ui.small("Create/import an Ethereum wallet for ETH and supported stablecoin transfers. Stablecoin mint/redeem uses Ethereum contracts; QUB bridge mint/burn remains disabled until the bridge is live.");
-            ui.colored_label(egui::Color32::from_rgb(255, 175, 75), "Security: imported Ethereum private keys are stored locally in QUB Core's data folder. Back them up and protect this PC before using real funds.");
+            if let Some(error)=&self.eth_wallet_load_error {ui.colored_label(egui::Color32::RED,format!("Wallet unavailable; writes blocked: {error}"));}
+            if ui.button("Ethereum wallet security").clicked() {self.wallet_security.open=true;self.wallet_security.ethereum=true;}
+            ui.small("Encrypt and unlock before creating/importing keys or changing saved wallet settings.");
             ui.horizontal(|ui| {
                 ui.label("RPC");
                 if ui.text_edit_singleline(&mut self.eth_wallets.rpc_url).changed() { self.save_ethereum_wallets(); }
@@ -9183,7 +9180,7 @@ impl QubCoreApp {
                 if self.ui_icon_button_enabled(ui, true, "wallet-address", "Create Ethereum wallet").clicked() { self.create_ethereum_wallet_hf102(); }
                 self.ui_icon(ui, "import-private-key", 18.0);
                 ui.label("Import private key");
-                ui.add(egui::TextEdit::singleline(&mut self.eth_wallet_dialog.import_private_key).password(true).desired_width(220.0));
+                secret_edit(ui,&mut self.eth_wallet_dialog.import_private_key,220.0);
                 ui.label("Label");
                 ui.text_edit_singleline(&mut self.eth_wallet_dialog.import_label);
                 if self.ui_icon_button_enabled(ui, true, "import-private-key", "Import").clicked() { self.import_ethereum_wallet_hf102(); }
@@ -11281,15 +11278,7 @@ fn hf88_load_chain_for_gui_snapshot(settings: &Settings) -> Result<ChainState> {
 }
 
 fn hf88_load_wallet_for_gui_snapshot(settings: &Settings) -> Result<WalletFile> {
-    let paths = NodePaths::from_settings(settings);
-    paths.ensure_dirs()?;
-    if !paths.wallet_file.exists() {
-        return Ok(WalletFile::new(&settings.network.name));
-    }
-    let raw = hf88_read_text_atomicish(&paths.wallet_file, "wallet.json")?;
-    let wallet: WalletFile = serde_json::from_str(&raw)?;
-    wallet.ensure_network(settings)?;
-    Ok(wallet)
+    load_wallet(settings, true)
 }
 
 fn read_snapshot(config_path: &str) -> Result<ChainSnapshot> {
@@ -11490,6 +11479,8 @@ fn hf129_recent_snapshot_blocks(
 }
 
 fn read_snapshot_for_payout_inner(config_path: &str, payout_address: &str, include_network_probe: bool, fast_local: bool, include_cached_peer_view: bool) -> Result<ChainSnapshot> {
+    let include_network_probe = include_network_probe && !cfg!(feature = "hf189-review");
+    let include_cached_peer_view = include_cached_peer_view && !cfg!(feature = "hf189-review");
     let settings = load_gui_settings(config_path)?;
     // HF106/v1.6.9: quick/startup GUI snapshots use a UI-only fast chain loader.
     // Full consensus replay stays in mining/sync/tx paths. This removes repeated
@@ -11511,7 +11502,7 @@ fn read_snapshot_for_payout_inner(config_path: &str, payout_address: &str, inclu
     let wallet = if fast_local {
         hf88_load_wallet_for_gui_snapshot(&settings)?
     } else {
-        load_or_init_wallet(&settings)?
+        load_wallet(&settings, true)?
     };
     let mut wallet_scripts = wallet.scripts().unwrap_or_default();
     if let Ok(payout) = Address::parse_with_prefix(payout_address.trim(), &settings.network.address_prefix) {
@@ -12847,6 +12838,7 @@ fn create_gui_local_pool_share(
     if (chain.height(), chain.tip_hash()) != parent { anyhow::bail!("pool share parent changed; rebuilding"); }
     let registry = cached_pools_registry_from_blocks(settings, &chain.blocks)?;
     if !registry.contains_key(&pool_id) { anyhow::bail!("unknown pool_id; create/confirm pool first"); }
+    if vault_present_for_settings(settings)? { let _ = load_wallet_for_mining(settings)?; }
     let tx = create_pool_share_transaction(settings, pool_id, miner_key, parent.0, parent.1, nonce)?;
     if stop.load(Ordering::Relaxed) { anyhow::bail!("pool share preparation cancelled"); }
     let txid = chain.accept_transaction_to_mempool(tx.clone(), settings)?;
@@ -12862,7 +12854,7 @@ fn execute_gui_pool_join(config_path: &str, pool_id: &str, miner_address: &str) 
     let settings = load_gui_settings(config_path)?;
     p2p::mining_safety_check(&settings)?;
     let mut chain = load_or_init_chain(&settings)?;
-    let wallet = load_or_init_wallet(&settings)?;
+    let wallet = load_wallet_for_mining(&settings).map_err(|e| permanent_miner_plan_error(format!("Unlock the QUB wallet for pool mining: {e:#}")))?;
     let pool_id_h = Hash256::from_hex(pool_id.trim())?;
     let key = wallet_key_for_gui_pool(&settings, &wallet, miner_address)?;
     let stop = AtomicBool::new(false);
@@ -12919,21 +12911,19 @@ fn query_gui_tx_status(config_path: &str, txid: &str) -> Result<TxUiStatus> {
     Ok(TxUiStatus::NotFound)
 }
 
-fn create_local_wallet_address(config_path: &str, accepted_plaintext_risk: bool) -> Result<String> {
-    if accepted_plaintext_risk {
-        std::env::set_var("QUB_ALLOW_PLAINTEXT_WALLET", "1");
-    }
+fn create_local_wallet_address(config_path: &str, _accepted_plaintext_risk: bool) -> Result<String> {
     let settings = load_gui_settings(config_path)?;
+    require_native_wallet_unlocked(&settings)?;
     let chain = load_or_init_chain(&settings)?;
     let mut wallet = load_or_init_wallet(&settings)?;
     let key = wallet.create_key(&settings, "gui-miner", chain.height())?;
     save_wallet(&settings, &wallet)?;
-    Ok(key.address)
+    Ok(key.address.clone())
 }
 
 fn import_private_key_hex(config_path: &str, secret_hex: &str, label: &str) -> Result<String> {
-    std::env::set_var("QUB_ALLOW_PLAINTEXT_WALLET", "1");
     let settings = load_gui_settings(config_path)?;
+    require_native_wallet_unlocked(&settings)?;
     let chain = load_or_init_chain(&settings)?;
     let secret = secret_key_from_hex(secret_hex.trim())?;
     let public = public_key_from_secret(&secret);
@@ -13251,7 +13241,7 @@ fn run_pool_miner_inner(
         }
 
         let mut chain = load_or_init_chain(&settings)?;
-        let wallet = load_or_init_wallet(&settings)?;
+        let wallet = load_wallet_for_mining(&settings).map_err(|e| permanent_miner_plan_error(format!("Unlock the QUB wallet for pool mining: {e:#}")))?;
         let payout = hf131_pin_gui_mining_payout(
             &settings, &chain, &miner_address, pinned_address, events,
         )?;
@@ -15052,6 +15042,7 @@ fn hide_command_window(command: &mut Command) {
 #[cfg(target_os = "windows")]
 fn set_windows_autostart(enabled: bool) -> Result<()> {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    // Persisted Run-key identifier: retain it so upgrades cannot duplicate or lose autostart.
     let name = "Qubit Coin Core";
     if enabled {
         let exe = std::env::current_exe().context("current exe path unavailable")?;
@@ -15142,24 +15133,6 @@ fn qub_payout_address_warning(input: &str, prefix: &str) -> Option<String> {
 
 fn ethereum_wallet_file_path() -> PathBuf { app_write_path(ETHEREUM_WALLETS_FILE) }
 
-fn load_ethereum_wallet_book() -> Result<EthereumWalletBook> {
-    let path = ethereum_wallet_file_path();
-    if !path.exists() { return Ok(EthereumWalletBook::default()); }
-    let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let mut book: EthereumWalletBook = serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
-    if book.selected_index >= book.wallets.len() { book.selected_index = book.wallets.len().saturating_sub(1); }
-    if book.rpc_url.trim().is_empty() { book.rpc_url = ETHEREUM_DEFAULT_RPC_URLS[0].to_string(); }
-    if book.chain_id == 0 { book.chain_id = ETHEREUM_CHAIN_ID; }
-    Ok(book)
-}
-
-fn save_ethereum_wallet_book(book: &EthereumWalletBook) -> Result<()> {
-    let path = ethereum_wallet_file_path();
-    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
-    let json = serde_json::to_string_pretty(book)?;
-    std::fs::write(&path, json).with_context(|| format!("write {}", path.display()))?;
-    Ok(())
-}
 
 fn now_unix_secs() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 
@@ -15552,7 +15525,7 @@ fn sign_ethereum_legacy_tx_hf102(wallet: &EthereumWalletEntry, chain_id: u64, no
         rlp_encode_u64(0),
     ]);
     let hash = keccak256(&unsigned);
-    let secret = SecretKey::from_slice(&hex::decode(wallet.private_key_hex.trim_start_matches("0x"))?)?;
+    let secret = secret_key_from_hex(wallet.private_key_hex.trim_start_matches("0x"))?;
     let secp = Secp256k1::new();
     let msg = Message::from_digest_slice(&hash)?;
     let sig: RecoverableSignature = secp.sign_ecdsa_recoverable(&msg, &secret);
@@ -16000,41 +15973,42 @@ fn hf128_commit_verified_staged_file(
     }
 }
 
+// BEGIN QUB_INSTALLER_PRODUCT_IDENTITY
+#[cfg(any(target_os = "windows", test))]
+fn hf189_installer_product_identity_matches(product_name: Option<&str>, testnet: bool) -> bool {
+    // Inno Setup fills fixed-size VERSIONINFO strings with trailing ASCII spaces.
+    // Keep an exact product/channel match after removing only that padding.
+    product_name.map(|name| name.trim_end_matches(' '))
+        == Some(if testnet { "QUB Core Testnet" } else { "QUB Core" })
+}
+// END QUB_INSTALLER_PRODUCT_IDENTITY
+
 #[cfg(target_os = "windows")]
-fn hf128_installer_metadata(path: &Path) -> Result<(String, String, String)> {
+fn hf128_installer_metadata(path: &Path) -> Result<(String, String, String, String, bool)> {
     let escaped = path.display().to_string().replace('\'', "''");
     let command = format!(
-        "$item=Get-Item -LiteralPath '{}'; $sig=Get-AuthenticodeSignature -LiteralPath '{}'; [pscustomobject]@{{version=[string]$item.VersionInfo.ProductVersion; signature_status=[string]$sig.Status; signer=if($sig.SignerCertificate){{$sig.SignerCertificate.Subject}}else{{''}}}} | ConvertTo-Json -Compress",
+        "$item=Get-Item -LiteralPath '{}'; $sig=Get-AuthenticodeSignature -LiteralPath '{}'; [pscustomobject]@{{version=[string]$item.VersionInfo.ProductVersion; product_name=[string]$item.VersionInfo.ProductName; signature_status=[string]$sig.Status; signer=if($sig.SignerCertificate){{$sig.SignerCertificate.Subject}}else{{''}}; certificate_sha256=if($sig.SignerCertificate){{([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($sig.SignerCertificate.RawData))).Replace('-','')}}else{{''}}; timestamped=($null -ne $sig.TimeStamperCertificate)}} | ConvertTo-Json -Compress",
         escaped, escaped
     );
     let metadata = powershell_json_bounded(&command, Duration::from_secs(45))?;
+    if !hf189_installer_product_identity_matches(
+        metadata.get("product_name").and_then(|v| v.as_str()),
+        build_channel() == "testnet",
+    ) {
+        anyhow::bail!("Executable product identity mismatch");
+    }
     Ok((
         metadata.get("version").and_then(|v| v.as_str()).unwrap_or_default().trim().to_string(),
         metadata.get("signature_status").and_then(|v| v.as_str()).unwrap_or_default().trim().to_string(),
         metadata.get("signer").and_then(|v| v.as_str()).unwrap_or_default().trim().to_string(),
+        metadata.get("certificate_sha256").and_then(|v|v.as_str()).unwrap_or_default().trim().to_string(),
+        metadata.get("timestamped").and_then(|v|v.as_bool()).unwrap_or(false),
     ))
 }
 
 #[cfg(target_os = "windows")]
-fn hf128_validate_installer_signature(status: &str, signer: &str, allow_unsigned_update: bool) -> Result<()> {
-    if status == "Valid" {
-        if !signer.contains("Alexander Proestakis") {
-            anyhow::bail!("Downloaded installer signer mismatch: {}", signer);
-        }
-        return Ok(());
-    }
-    if allow_unsigned_update && status == "NotSigned" && signer.trim().is_empty() {
-        return Ok(());
-    }
-    anyhow::bail!(
-        "Downloaded installer signature is {}; expected a Valid pinned signature{}",
-        status,
-        if allow_unsigned_update {
-            " or a genuinely unsigned official private build"
-        } else {
-            ""
-        }
-    )
+fn hf128_validate_installer_signature(status: &str, signer: &str, certificate_sha256: &str, timestamped: bool, allow_unsigned_update: bool) -> Result<()> {
+    qubd::windows_signing::validate_windows_update_signature(status, signer, certificate_sha256, timestamped, allow_unsigned_update)
 }
 
 #[cfg(target_os = "windows")]
@@ -16094,7 +16068,7 @@ fn windows_check_and_stage_manifest_update(manifest_url: &str, current_version: 
         anyhow::bail!("Update manifest network mismatch: {}, expected {}", network, build_channel());
     }
 
-    // The temporary private-build exception is deliberately narrow: both the
+    // Legacy unsigned-update compatibility is deliberately narrow: both the
     // manifest and its artifact must come from the exact official HTTPS origin.
     // Custom URLs remain available, but their installers must pass the pinned
     // Authenticode signer check before they can enter Ready state.
@@ -16174,14 +16148,14 @@ fn windows_check_and_stage_manifest_update(manifest_url: &str, current_version: 
     }
     let staged_bytes = staged_bytes.context("verified installer size unavailable")?;
 
-    let (downloaded_version, sig_status, signer) = hf128_installer_metadata(&dest)?;
+    let (downloaded_version, sig_status, signer, certificate_sha256, timestamped) = hf128_installer_metadata(&dest)?;
     if downloaded_version.is_empty() {
         anyhow::bail!("Downloaded installer is missing ProductVersion metadata");
     }
     if compare_versions(&downloaded_version, &version) != std::cmp::Ordering::Equal {
         anyhow::bail!("Downloaded installer version mismatch: got {}, manifest says {}", downloaded_version, version);
     }
-    hf128_validate_installer_signature(&sig_status, &signer, installer_allow_unsigned)?;
+    hf128_validate_installer_signature(&sig_status, &signer, &certificate_sha256, timestamped, installer_allow_unsigned)?;
 
     Ok(UpdateEvent::Ready {
         version: version.clone(),
@@ -16193,7 +16167,7 @@ fn windows_check_and_stage_manifest_update(manifest_url: &str, current_version: 
         message: format!(
             "QUB Core {} was staged atomically and verified against manifest SHA256{}.",
             version,
-            if installer_allow_unsigned && sig_status != "Valid" { " (unsigned private build accepted from the official origin)" } else { "" }
+            if installer_allow_unsigned && sig_status != "Valid" { " (unsigned update from the official HTTPS origin; publisher identity is not certified)" } else { "" }
         ),
     })
 }
@@ -16212,7 +16186,7 @@ fn windows_check_and_stage_legacy_exe_update(url: &str, current_version: &str, _
 
     let expected_bytes = head.get("bytes").and_then(|value| value.as_u64());
     let part = hf128_unique_update_temp("legacy-installer-download", "exe.part");
-    let stage_result = (|| -> Result<(u64, String, String, String, String)> {
+    let stage_result = (|| -> Result<(u64, String, String, String, String, String, bool)> {
         hf128_curl_download(
             url,
             &part,
@@ -16230,13 +16204,15 @@ fn windows_check_and_stage_legacy_exe_update(url: &str, current_version: &str, _
             UPDATE_INSTALLER_MAX_BYTES,
         )?;
         let sha256 = hf128_sha256_file(&part)?;
-        let (version, sig_status, signer) = hf128_installer_metadata(&part)?;
-        Ok((bytes, sha256, version, sig_status, signer))
+        let (version, sig_status, signer, certificate_sha256, timestamped) = hf128_installer_metadata(&part)?;
+        // Preserve the certificate pin and timestamp evidence outside the staging
+        // closure so the legacy EXE path enforces the same policy as manifests.
+        Ok((bytes, sha256, version, sig_status, signer, certificate_sha256, timestamped))
     })();
     if stage_result.is_err() {
         let _ = std::fs::remove_file(&part);
     }
-    let (staged_bytes, sha256, version, sig_status, signer) = stage_result?;
+    let (staged_bytes, sha256, version, sig_status, signer, certificate_sha256, timestamped) = stage_result?;
     if version.is_empty() {
         let _ = std::fs::remove_file(&part);
         anyhow::bail!("Downloaded legacy installer is missing ProductVersion metadata");
@@ -16246,7 +16222,7 @@ fn windows_check_and_stage_legacy_exe_update(url: &str, current_version: &str, _
         return Ok(UpdateEvent::UpToDate { signature, message: format!("Current version {} is up to date.", current_version) });
     }
     if let Err(err) =
-        hf128_validate_installer_signature(&sig_status, &signer, installer_allow_unsigned)
+        hf128_validate_installer_signature(&sig_status, &signer, &certificate_sha256, timestamped, installer_allow_unsigned)
     {
         let _ = std::fs::remove_file(&part);
         return Err(err);
@@ -16270,7 +16246,7 @@ fn windows_check_and_stage_legacy_exe_update(url: &str, current_version: &str, _
         installer_bytes: staged_bytes,
         installer_allow_unsigned,
         signature,
-        message: format!("QUB Core {} was downloaded successfully and is ready to install{}.", version, if installer_allow_unsigned && sig_status != "Valid" { " (unsigned private build accepted from the official origin)" } else { "" }),
+        message: format!("QUB Core {} was downloaded successfully and is ready to install{}.", version, if installer_allow_unsigned && sig_status != "Valid" { " (unsigned update from the official HTTPS origin; publisher identity is not certified)" } else { "" }),
     })
 }
 
@@ -16980,6 +16956,8 @@ mod hf132_gui_sync_tests {
             import_key_dialog: ImportKeyDialog::default(),
             send_dialog: SendDialog::default(),
             send_rx: None,
+            wallet_security: WalletSecurityUi::default(),
+            eth_wallet_load_error: None,
             eth_wallets: EthereumWalletBook::default(),
             eth_wallet_dialog: EthereumWalletDialog::default(),
             eth_balances: EthereumBalanceState::default(),
@@ -17093,7 +17071,6 @@ mod hf132_gui_sync_tests {
             enjin_metrics_rx: None,
             enjin_metrics_in_flight: false,
             last_enjin_metrics_refresh: ElapsedTimer::with_elapsed(Duration::from_secs(ENJIN_MATRIX_METRICS_REFRESH_SECS)),
-            opening_banner: None,
             initial_loading: false,
             initial_loading_started_at: Instant::now(),
             pending_start_mining_on_open: false,

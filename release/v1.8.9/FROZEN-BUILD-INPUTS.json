@@ -1,0 +1,307 @@
+{
+  "accepted_source_manifest_sha256": "3a0a112d5600aac35a2331af777fc6bd7a97b403fa48ff7af05d992a863e7f1b",
+  "files": {
+    ".cargo/config.toml": {
+      "bytes": 320,
+      "sha256": "da208f4d67e6b3de3a4b6920395694bfe8574f738b000ac1c817135a4b7d0a96"
+    },
+    "Cargo.lock": {
+      "bytes": 123950,
+      "sha256": "8538824d50252af1180eab0589d57ca28cab204820a4691a6c80412ff0460608"
+    },
+    "Cargo.toml": {
+      "bytes": 1770,
+      "sha256": "07a421dfd75a36184f743351841143249ae93607397372d7531c49e400130f08"
+    },
+    "build.rs": {
+      "bytes": 2422,
+      "sha256": "bde65df52fc5595bef8c2fae301afbffdc78f0eb41d7c4870c3dad05e57ab5ac"
+    },
+    "config/headless-mainnet.toml": {
+      "bytes": 3774,
+      "sha256": "9c419030df84b4cf97252c916270134efe2acadc2c22cb2f1a407866e89f5300"
+    },
+    "config/mainnet-launch-template.toml": {
+      "bytes": 3305,
+      "sha256": "7d3ef6d29e77a57ad348fc79364fecae6c0012b6b7fe35f97929c9dd54aad6ed"
+    },
+    "config/mainnet.toml": {
+      "bytes": 3725,
+      "sha256": "d5542bc3619650e1c946435c8433ad876fa776fb0044e1259d9ca198db2659ed"
+    },
+    "config/regtest-lan.toml": {
+      "bytes": 2849,
+      "sha256": "5b81c366825eb5d2e1b988d0013bddfcd23415fe1b3a385bd2c7ed497b31386b"
+    },
+    "config/regtest-seed-template.toml": {
+      "bytes": 3046,
+      "sha256": "fa087c4387118a993928066eef06ddee16926390bdc78162354f128d062cb198"
+    },
+    "config/regtest.toml": {
+      "bytes": 3110,
+      "sha256": "bfaba9dc5ed2c04cc747f9cca42d698ef0dba29e657b86bf6b76ebd04b7b6dfa"
+    },
+    "config/testnet.toml": {
+      "bytes": 3172,
+      "sha256": "dddb662581ba451af762e1ba066948a34a63d99ba307f0c1e9e568415643b845"
+    },
+    "ethereum/eurj/README.md": {
+      "bytes": 833,
+      "sha256": "c8fa26cceb9fa12fcfa51c66f8adef11bc20aef8f36bbb8c4bdb4c1f74e175b8"
+    },
+    "ethereum/eurj/foundry.toml": {
+      "bytes": 176,
+      "sha256": "1bbb4402cec63111dcc2f501fc845d5e00427ef09000b93012c112d7076d67a2"
+    },
+    "ethereum/eurj/scripts/deploy-eurj-anvil.ps1": {
+      "bytes": 2322,
+      "sha256": "8bc4d74546e194c646a3683e1870fc91f256633ea8578f1c5152d9550cb0d2e6"
+    },
+    "ethereum/eurj/scripts/deploy-eurj-contracts.ps1": {
+      "bytes": 1719,
+      "sha256": "c5adebde352fc3cbc6198f2386e8be588872aeebcff331a3cfce0a06453bdaf3"
+    },
+    "ethereum/eurj/src/EURJReserveVault.sol": {
+      "bytes": 8592,
+      "sha256": "48f608904c7a8fdf3ce8a22b2b6d114078d600f158d24f283a1e072059127dbf"
+    },
+    "ethereum/eurj/src/JinexEUR.sol": {
+      "bytes": 4406,
+      "sha256": "224fe71d2d2f0fa23483bc5acbe50c8d7e584e44b000258ae64402b3b45b9137"
+    },
+    "ethereum/eurj/src/MockERC20.sol": {
+      "bytes": 1857,
+      "sha256": "89453a226cbe6a6be0c63be0643088897f56f754394d1d2d1f7119860742738a"
+    },
+    "ethereum/eurj/test/EURJPooledReserve.t.sol": {
+      "bytes": 2170,
+      "sha256": "4eaa30dc6c27166ed5fcdbb2797c25c5b36b9fba137fca4a789cc83e1dec8716"
+    },
+    "ethereum/usdj/.env.example": {
+      "bytes": 297,
+      "sha256": "08c26f1bdf51adbbbe4989953e17ed50deb079df7c39285680de12a401741dfd"
+    },
+    "ethereum/usdj/README.md": {
+      "bytes": 2508,
+      "sha256": "8932f5fc0710b672931833416d8a7198f457e3e694b6680a773ae0b6a9d5a9ac"
+    },
+    "ethereum/usdj/foundry.toml": {
+      "bytes": 176,
+      "sha256": "1bbb4402cec63111dcc2f501fc845d5e00427ef09000b93012c112d7076d67a2"
+    },
+    "ethereum/usdj/scripts/deploy-usdj-anvil.ps1": {
+      "bytes": 2461,
+      "sha256": "a830feefadf74df8f1e11fe4a8526eebaec40badb23f11829e958053c3511ab1"
+    },
+    "ethereum/usdj/scripts/deploy-usdj-bridge-anvil.ps1": {
+      "bytes": 873,
+      "sha256": "a29aa288bfc862347332bac386ac782004fe40a886a991fed0a0dfc66d1171b8"
+    },
+    "ethereum/usdj/scripts/deploy-usdj-bridge-contracts.ps1": {
+      "bytes": 958,
+      "sha256": "89dc010a07bf38feaa00a6a48a95d680a9b8789b639ab04a2567a1985e8ac709"
+    },
+    "ethereum/usdj/scripts/deploy-usdj-contracts.ps1": {
+      "bytes": 1678,
+      "sha256": "b81dbfd7956f5725189068ce9cfbed88bf4642e981f0f2dce58d0d1398009ba8"
+    },
+    "ethereum/usdj/src/JinexUSD.sol": {
+      "bytes": 4406,
+      "sha256": "1a77d13728ea59fce69f9fc8b04cc52fb76ac0f7a0d338787ffec46bb7ad12b3"
+    },
+    "ethereum/usdj/src/MockERC20.sol": {
+      "bytes": 1826,
+      "sha256": "5ac30e33bdf30a6e15d2832b953a2a82baa592e9061055c74be9961c3e193028"
+    },
+    "ethereum/usdj/src/USDJBridgeGateway.sol": {
+      "bytes": 6360,
+      "sha256": "c318f4911a9d3a283021a9c7e2d7e750f88d0a5f1d831f31db24a8040bed971e"
+    },
+    "ethereum/usdj/src/USDJReserveVault.sol": {
+      "bytes": 7893,
+      "sha256": "52c4b3e12f1acbee575a79e9e1e1f349b8ed07c6435370d9cb30dab14cc474f0"
+    },
+    "ethereum/usdj/test/USDJPooledReserve.t.sol": {
+      "bytes": 3462,
+      "sha256": "1bb816883feb15ca6bd332cd2c0c32847f4db5aca428c417175409fbc44f2820"
+    },
+    "ethereum/xauj/README.md": {
+      "bytes": 458,
+      "sha256": "49b3d6d68b89c4c9cd337019d0f738017702994015b76892350cb2218df9ebc9"
+    },
+    "ethereum/xauj/foundry.toml": {
+      "bytes": 176,
+      "sha256": "1bbb4402cec63111dcc2f501fc845d5e00427ef09000b93012c112d7076d67a2"
+    },
+    "ethereum/xauj/scripts/deploy-xauj-anvil.ps1": {
+      "bytes": 2342,
+      "sha256": "8eb6b2e8ab74493e9a58893f855555db25a03fa49047ace0bc800db212ba12cd"
+    },
+    "ethereum/xauj/scripts/deploy-xauj-contracts.ps1": {
+      "bytes": 1678,
+      "sha256": "e6050d4afcc1dced992f954dcf5dbac50fba3e2d1a301ad7fcf3d40f6c9dc49a"
+    },
+    "ethereum/xauj/src/JinexGold.sol": {
+      "bytes": 4281,
+      "sha256": "c6fe33061c0d501427a12adec95de47b24d8aed9d1515c883beedc8148e76746"
+    },
+    "ethereum/xauj/src/MockERC20.sol": {
+      "bytes": 1857,
+      "sha256": "89453a226cbe6a6be0c63be0643088897f56f754394d1d2d1f7119860742738a"
+    },
+    "ethereum/xauj/src/XAUJReserveVault.sol": {
+      "bytes": 8492,
+      "sha256": "16e2edbdaa60b053745b9f72c0c83e7e4cbef3d839c429d61314a25a8a936636"
+    },
+    "ethereum/xauj/test/XAUJPooledReserve.t.sol": {
+      "bytes": 2746,
+      "sha256": "51a748c1d0351ba7bbd4e6498a0570949cfff3e3580c057aa784d49bd38bdda2"
+    },
+    "installer/QUB-Core.iss": {
+      "bytes": 5846,
+      "sha256": "80aa67da126a8ed40c67c285941c9addfc3d5a6f16788313d4baabebdf3a2857"
+    },
+    "src/bin/core_wallet_security/mod.rs": {
+      "bytes": 24789,
+      "sha256": "a9b1fc54ebeafe7a26d4266cbab9c080a21d941efb765d7fd3a4917638b0673f"
+    },
+    "src/bin/qub_core.rs": {
+      "bytes": 888128,
+      "sha256": "eb3afa86de730bc10a23cda046b0b2abfc1d3216f91e5d03038c56878d9b6e13"
+    },
+    "src/bin/qub_core/hf189_review.rs": {
+      "bytes": 21090,
+      "sha256": "fdd9aad117ba6a2104c84398aeb364b2d446c74773c61a48a49ef96546adab3e"
+    },
+    "src/bin/qub_core/updater.rs": {
+      "bytes": 12680,
+      "sha256": "32ed742b788c263ad6105fdb315d07a034b5ad02ab3cbf63c93f75a480843ebc"
+    },
+    "src/bin/qub_rpc_miner.rs": {
+      "bytes": 23231,
+      "sha256": "218a84785908831a60ab2c363808f8c04255161731009b98a66d3e03578c4d3d"
+    },
+    "src/coinbase_utxos.rs": {
+      "bytes": 1519,
+      "sha256": "4c23be6ac4b2eb79a49290910f030e2f13ba50b6533cf2eca6f84d09a566ce0b"
+    },
+    "src/daa_v3.rs": {
+      "bytes": 17635,
+      "sha256": "cdf85ca5526cd1f956ef984c3e03c21b87835d088b01ce2082b91673ff5b51d6"
+    },
+    "src/elapsed_timer.rs": {
+      "bytes": 3476,
+      "sha256": "31ef7fe3bcdee536291dfc5eecdf70abb46fc89580d72c155ae4d74cb74f921c"
+    },
+    "src/fast_storage.rs": {
+      "bytes": 110825,
+      "sha256": "63daf88e03a10bd21a7cc18e1098f1ef61bc5808beb05749ee4906c5b8a88225"
+    },
+    "src/gpu_miner.rs": {
+      "bytes": 41428,
+      "sha256": "75849063733f2c2c35c9d62ad83d7fa705fab84cefb1450896a5a4da928080d9"
+    },
+    "src/gui_audio.rs": {
+      "bytes": 8720,
+      "sha256": "736eef0df2bbe0301c4f0de07a4acf68db0af3d2df854595605d2e8252842947"
+    },
+    "src/gui_audio_windows.rs": {
+      "bytes": 2087,
+      "sha256": "e352425766d75164bb63e80312ab05ce60d5b1653e88bfc4904dee14c14f4649"
+    },
+    "src/hf134_memory_reference.rs": {
+      "bytes": 7108,
+      "sha256": "076f5fc3a26e1965ccb4a1b434683bf3e428c5abefc0822510c2951587939ffa"
+    },
+    "src/hf134_memory_tests.rs": {
+      "bytes": 12817,
+      "sha256": "13933031be801350bd094bbda0ed8a96d73c9c2d2e8761ddaa4bd631d1903df0"
+    },
+    "src/hf134_tests.rs": {
+      "bytes": 5798,
+      "sha256": "2c884c8a447496ec38942609600c8f4452604fc5ff82223b3572112e44fea5c1"
+    },
+    "src/hf135_audio_tests.rs": {
+      "bytes": 12100,
+      "sha256": "d9e4cefe24c32b00700329eb00f9ecc3af958b46e78c54ac5946a30be1dac0fa"
+    },
+    "src/hf135_evidence.rs": {
+      "bytes": 23631,
+      "sha256": "05b6ccce78401991ed6c50c11730080f5f75dad898c69bc0581ebddc58554b93"
+    },
+    "src/hf135_mining_tests.rs": {
+      "bytes": 15480,
+      "sha256": "9bba48b7a289a4c01a69ac5afd6c00f77b4704c7c10116da4b3611c11ffdbf97"
+    },
+    "src/hf135_peer_metadata_tests.rs": {
+      "bytes": 2049,
+      "sha256": "b3b2a02d07c5cd3822aa4fcb24d816c75edd77a69c7f6782f4241c44097bd4e4"
+    },
+    "src/hf135_reconcile_memory_tests.rs": {
+      "bytes": 11182,
+      "sha256": "3ac8089cb006595aa5579a2714a52e207e471f11df073f3b8e21a18bd72e6a9d"
+    },
+    "src/hf135_rpc_metadata_tests.rs": {
+      "bytes": 2542,
+      "sha256": "73ae89f13ad1acd13e5da53936b9350e8a4505dad74047b96c3b10e417a83de8"
+    },
+    "src/hf135_sale_tests.rs": {
+      "bytes": 11410,
+      "sha256": "1baa4be4a75e770d177c925975d46ad33a7bbfef7b2450757b1032db7f6765c3"
+    },
+    "src/hf135_sale_ui_tests.rs": {
+      "bytes": 2676,
+      "sha256": "0c49f75c4a3fe57af8f70f167b67edf3fe53835324b83edcf8962d52eb31be1d"
+    },
+    "src/hf135_startup_tests.rs": {
+      "bytes": 11794,
+      "sha256": "6ac93cffbaba90deea7cdbf8d18d24da18ec4b29b76dbd4b4c316bbe748b737e"
+    },
+    "src/hf135_storage_memory_tests.rs": {
+      "bytes": 14047,
+      "sha256": "7a2fd55bc35bbf97e180f1325c33c62a3355d5f4e5368c25d9a2b00d408bf57e"
+    },
+    "src/hf135_storage_recovery_tests.rs": {
+      "bytes": 12541,
+      "sha256": "82e66bf0ec87c18f90399eb942d2b3a1d4946287ee70a8745ec4b80c86552b0d"
+    },
+    "src/lib.rs": {
+      "bytes": 399460,
+      "sha256": "46d29b65e4d8a4c421588322270547a0b0ae0b0fd55195cf779942796a59364c"
+    },
+    "src/main.rs": {
+      "bytes": 160828,
+      "sha256": "b378b8411562e4fb2aebb68de40c7b495680fdcd24d0c9e51fe0dcd942d1604b"
+    },
+    "src/p2p.rs": {
+      "bytes": 569857,
+      "sha256": "2e89116f6614dfff320aacd69af3cc2db48269e542bf3a6de5491b37cfade481"
+    },
+    "src/pools.rs": {
+      "bytes": 62733,
+      "sha256": "e13436941e359dc28b736027f4606f1d79a59c668959ef915c9901aa466aac0c"
+    },
+    "src/rpc.rs": {
+      "bytes": 67353,
+      "sha256": "a08f4f57ef9b8b18c50df20bf2396a4dc9ad9bcb4b0cddaff187972b576e1dd6"
+    },
+    "src/validation_progress.rs": {
+      "bytes": 4355,
+      "sha256": "d601d78c224e71a857c3253d87a32686172e812b0d24209c7482170f28d53ddc"
+    },
+    "src/wallet_security.rs": {
+      "bytes": 12044,
+      "sha256": "5cfc144578aa221176aed8d8f33ab81fd3b66a8ed5ca0cd01a8d236f7c2964bf"
+    },
+    "src/wallet_vault.rs": {
+      "bytes": 30347,
+      "sha256": "69a028450e5cd5c4f702240f3aea7f32d113fdc28a4fd807a114c03e8653faf3"
+    },
+    "src/windows_signing.rs": {
+      "bytes": 3870,
+      "sha256": "8d9b9db25ca4a57012c788f4f6112c6c5a8c8da9fcd68af568b3d7f708baa9d8"
+    }
+  },
+  "schema": 1,
+  "version": "1.8.9"
+}
